@@ -1,0 +1,7 @@
+torch
+tokenizers
+requests
+tqdm
+PyYAML
+numpy
+biopython

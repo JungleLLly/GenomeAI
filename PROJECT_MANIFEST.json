@@ -1,0 +1,25 @@
+{
+  "project": "GenomeGPT",
+  "version": "0.1.0",
+  "stage": "V1 BioTextGPT starter + NCBI acquisition + V2 reference data preparation",
+  "files": [
+    ".gitignore",
+    "README.md",
+    "configs/biotextgpt.yaml",
+    "docs/01_System_Architecture.md",
+    "docs/02_Data_Source_Specification.md",
+    "docs/03_Model_Architecture.md",
+    "docs/04_Training_Strategy.md",
+    "requirements.txt",
+    "scripts/download_reference_genome.py",
+    "scripts/fetch_pubmed.py",
+    "scripts/generate.py",
+    "scripts/prepare_corpus.py",
+    "scripts/train_biotextgpt.py",
+    "scripts/train_tokenizer.py",
+    "src/genomegpt/__init__.py",
+    "src/genomegpt/data.py",
+    "src/genomegpt/model.py",
+    "src/genomegpt/tokenizer_utils.py"
+  ]
+}
