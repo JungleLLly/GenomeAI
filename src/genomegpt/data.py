@@ -9,7 +9,12 @@ class TokenBlockDataset(Dataset):
     Each sample returns x=tokens[t:t+T] and y=tokens[t+1:t+T+1].
     """
     def __init__(self, token_ids, block_size: int):
-        self.tokens = torch.tensor(token_ids, dtype=torch.long)
+        if isinstance(token_ids, torch.Tensor):
+            if token_ids.dtype != torch.long or token_ids.ndim != 1:
+                raise ValueError("token_ids tensor must be one-dimensional with dtype torch.long")
+            self.tokens = token_ids.contiguous()
+        else:
+            self.tokens = torch.tensor(token_ids, dtype=torch.long)
         self.block_size = block_size
 
     def __len__(self):

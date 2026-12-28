@@ -4,6 +4,7 @@ import argparse
 import math
 import random
 import sys
+from array import array
 from pathlib import Path
 
 import torch
@@ -25,6 +26,80 @@ def set_seed(seed):
         torch.cuda.manual_seed_all(seed)
 
 
+def tokenize_corpus(tokenizer: Tokenizer, path: Path, batch_chars: int = 1_048_576) -> torch.Tensor:
+    if batch_chars < 1:
+        raise ValueError("batch_chars must be positive")
+
+    token_buffer = array("q")
+    documents = []
+    document_parts = []
+    document_chars = 0
+    buffered_chars = 0
+
+    def encode_documents():
+        for encoding in tokenizer.encode_batch(documents):
+            token_buffer.extend(encoding.ids)
+        documents.clear()
+
+    with path.open(encoding="utf-8") as corpus:
+        for line in corpus:
+            if line.strip():
+                document_parts.append(line)
+                document_chars += len(line)
+            elif document_parts:
+                document_parts.append(line)
+                documents.append("".join(document_parts))
+                buffered_chars += document_chars + len(line)
+                document_parts.clear()
+                document_chars = 0
+                if buffered_chars >= batch_chars:
+                    encode_documents()
+                    buffered_chars = 0
+
+    if document_parts:
+        documents.append("".join(document_parts))
+    if documents:
+        encode_documents()
+
+    if token_buffer.itemsize != torch.empty((), dtype=torch.long).element_size():
+        raise RuntimeError("Packed token storage does not match torch.long size")
+    if not token_buffer:
+        return torch.empty(0, dtype=torch.long)
+    return torch.frombuffer(token_buffer, dtype=torch.long)
+
+
+def optimizer_step_with_cpu_offload(model, optimizer, scaler=None):
+    parameters = [parameter for parameter in model.parameters() if parameter.grad is not None]
+    if not parameters:
+        raise RuntimeError("Cannot update the optimizer because no gradients were produced")
+
+    device = parameters[0].device
+    if device.type != "cuda":
+        if scaler is None:
+            optimizer.step()
+        else:
+            scaler.step(optimizer)
+            scaler.update()
+        return
+
+    try:
+        for parameter in parameters:
+            gradient = parameter.grad.to("cpu")
+            parameter.data = parameter.data.to("cpu")
+            parameter.grad = gradient
+
+        if scaler is None:
+            optimizer.step()
+        else:
+            scaler.step(optimizer)
+            scaler.update()
+    finally:
+        for parameter in parameters:
+            if parameter.device.type == "cpu":
+                parameter.data = parameter.data.to(device)
+            parameter.grad = None
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="configs/biotextgpt.yaml")
@@ -43,8 +118,7 @@ def main():
         print("GPU:", torch.cuda.get_device_name(0))
 
     tok = Tokenizer.from_file(args.tokenizer)
-    text = Path(args.corpus).read_text(encoding="utf-8")
-    token_ids = tok.encode(text).ids
+    token_ids = tokenize_corpus(tok, Path(args.corpus))
     if len(token_ids) < 1000:
         raise SystemExit(
             f"Only {len(token_ids)} tokens. Collect/prepare more text or lower the "
@@ -57,16 +131,19 @@ def main():
 
     block_size = model_cfg["max_seq_len"]
     train_set = TokenBlockDataset(token_ids, block_size)
+    del token_ids
 
     if args.validation_corpus:
-        val_text = Path(args.validation_corpus).read_text(encoding="utf-8")
-        val_ids = tok.encode(val_text).ids
+        val_ids = tokenize_corpus(tok, Path(args.validation_corpus))
         val_set = TokenBlockDataset(val_ids, block_size)
+        del val_ids
     else:
         # Fallback only for quick smoke tests. Prefer a document-level validation file.
-        split_at = int(len(token_ids) * 0.95)
+        split_at = int(len(train_set.tokens) * 0.95)
+        token_ids = train_set.tokens
         train_set = TokenBlockDataset(token_ids[:split_at], block_size)
         val_set = TokenBlockDataset(token_ids[split_at:], block_size)
+        del token_ids
 
     if len(train_set) < 1 or len(val_set) < 1:
         raise SystemExit("Not enough token blocks in train or validation corpus.")
@@ -97,6 +174,7 @@ def main():
         lr=train_cfg["learning_rate"],
         betas=tuple(train_cfg["betas"]),
         weight_decay=train_cfg["weight_decay"],
+        foreach=False,
     )
 
     use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
@@ -174,11 +252,11 @@ def main():
                 for group in optimizer.param_groups:
                     group["lr"] = lr
 
-                if use_fp16:
-                    scaler.step(optimizer)
-                    scaler.update()
-                else:
-                    optimizer.step()
+                optimizer_step_with_cpu_offload(
+                    model,
+                    optimizer,
+                    scaler if use_fp16 else None,
+                )
                 optimizer.zero_grad(set_to_none=True)
 
                 step += 1

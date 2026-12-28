@@ -100,7 +100,7 @@ python scripts/train_tokenizer.py `
 
 This creates a byte-level BPE tokenizer. Keep the tokenizer files with the model checkpoint; token IDs are only meaningful with the exact tokenizer that created them.
 
-## 5. Train the small GPT
+## 5. Train BioTextGPT
 
 ```powershell
 python scripts/train_biotextgpt.py `
@@ -143,7 +143,7 @@ The human reference assembly is public reference data, not an individual's genom
 
 - Start with micro-batch size 1 and gradient accumulation 8.
 - Start with context length 512.
-- Keep the model small; the starter config is approximately 49M parameters with the default 100,000-token vocabulary.
+- The starter config is approximately 459M parameters with `d_model: 1920` and the default 100,000-token vocabulary. AdamW updates are offloaded to CPU to reduce VRAM use; this makes training slower and requires several GB of available system RAM.
 - Mixed precision is selected automatically: BF16 if supported, otherwise FP16.
 - Gradient checkpointing is included.
 - Monitor actual peak VRAM. The 8 GB limit is not a guarantee that every batch/configuration will fit.

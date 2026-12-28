@@ -2,7 +2,7 @@
 
 ## 1. V1: BioTextGPT
 
-A compact decoder-only Transformer is selected because it is straightforward to implement and inspect in PyTorch.
+A decoder-only Transformer is selected because it is straightforward to implement and inspect in PyTorch.
 
 ### Initial configuration
 
@@ -10,10 +10,10 @@ A compact decoder-only Transformer is selected because it is straightforward to 
 |---|---:|
 | vocabulary | 100,000 (set from the tokenizer) |
 | context length | 512 |
-| hidden dimension | 384 |
+| hidden dimension | 1,920 |
 | Transformer layers | 6 |
 | attention heads | 6 |
-| head dimension | 64 |
+| head dimension | 320 |
 | FFN dimension | 4 × hidden (GELU) |
 | normalization | Pre-LayerNorm in starter |
 | position | learned positional embedding in starter |
@@ -24,7 +24,7 @@ A compact decoder-only Transformer is selected because it is straightforward to 
 
 The implementation uses PyTorch scaled dot-product attention where available. Learned positional embeddings are used in this first educational implementation to keep the code compact and easy to inspect. RoPE/RMSNorm/SwiGLU can be introduced as a later controlled experiment.
 
-Parameter count depends on vocabulary size and weight tying. The target is a small model in the tens-of-millions range, not a fixed exact count.
+With the default 100,000-token vocabulary and tied embeddings, this configuration has approximately 459 million parameters.
 
 ## 2. Why not a DNA tokenizer in V1?
 
