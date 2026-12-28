@@ -1,0 +1,32 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    // {
+    //   "name": "Debug fetch_pubmed",
+    //   "type": "debugpy",
+    //   "request": "launch",
+    //   "program": "${workspaceFolder}/scripts/fetch_pubmed.py",
+    //   "console": "integratedTerminal",
+    //   "args": [
+    //     "--query", "cancer",
+    //     "--retmax", "10000000",
+    //     "--output", "${workspaceFolder}\\data\\raw\\ncbi\\pubmed_debug.jsonl"
+    //   ]
+    // },
+    {
+      "name": "Debug prepare_corpus",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/prepare_corpus.py",
+      "console": "integratedTerminal",
+      "args": [
+        "--input", "${workspaceFolder}\\data\\raw\\ncbi\\pubmed.jsonl",
+        "--output", "${workspaceFolder}\\data\\processed\\literature\\pubmed.jsonl",
+        "--validation-output", "${workspaceFolder}\\data\\evaluation\\literature\\pubmedeval.jsonl",
+        "--validation-fraction", "0.05",
+        "--min-chars", "200",
+        "--seed", "42"
+      ]
+    }
+  ]
+}
