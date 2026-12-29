@@ -8,7 +8,13 @@ from pathlib import Path
 import torch
 from tokenizers import Tokenizer
 
-from scripts.train_biotextgpt import optimizer_step_with_cpu_offload, tokenize_corpus
+from scripts.train_biotextgpt import (
+    load_training_checkpoint,
+    optimizer_step_with_cpu_offload,
+    save_training_checkpoint,
+    sha256_file,
+    tokenize_corpus,
+)
 from src.genomegpt.data import TokenBlockDataset
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +47,120 @@ class TrainingMemoryTests(unittest.TestCase):
         token_ids = torch.frombuffer(array("q", range(8)), dtype=torch.long)
         dataset = TokenBlockDataset(token_ids, block_size=4)
         self.assertEqual(dataset.tokens.data_ptr(), token_ids.data_ptr())
+
+    def test_resume_restores_model_optimizer_and_step(self):
+        model_config = {"d_model": 2}
+        config = {"training": {"max_steps": 80}}
+        scaler = torch.amp.GradScaler("cuda", enabled=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            tokenizer_path = tmp_path / "tokenizer.json"
+            tokenizer_path.write_text("test tokenizer", encoding="utf-8")
+            tokenizer_hash = sha256_file(tokenizer_path)
+            checkpoint_path = tmp_path / "checkpoint.pt"
+
+            model = torch.nn.Linear(2, 1)
+            optimizer = torch.optim.AdamW(model.parameters(), foreach=False)
+            model(torch.ones(1, 2)).sum().backward()
+            optimizer.step()
+
+            save_training_checkpoint(
+                checkpoint_path,
+                40,
+                80,
+                model,
+                optimizer,
+                scaler,
+                model_config,
+                tokenizer_path.resolve(),
+                tokenizer_hash,
+                config,
+            )
+
+            resumed_model = torch.nn.Linear(2, 1)
+            resumed_optimizer = torch.optim.AdamW(
+                resumed_model.parameters(),
+                foreach=False,
+            )
+            step, schedule_total_steps = load_training_checkpoint(
+                checkpoint_path,
+                resumed_model,
+                resumed_optimizer,
+                scaler,
+                model_config,
+                tokenizer_path.resolve(),
+                tokenizer_hash,
+                80,
+            )
+
+        self.assertEqual(step, 40)
+        self.assertEqual(schedule_total_steps, 80)
+        for expected, actual in zip(model.parameters(), resumed_model.parameters()):
+            self.assertTrue(torch.equal(expected, actual))
+        self.assertTrue(resumed_optimizer.state)
+        self.assertTrue(
+            all(
+                value.device.type == "cpu"
+                for state in resumed_optimizer.state.values()
+                for value in state.values()
+                if isinstance(value, torch.Tensor)
+            )
+        )
+
+    def test_resume_accepts_legacy_checkpoint_with_original_tokenizer_path(self):
+        model_config = {"d_model": 2}
+        config = {"training": {"max_steps": 80}}
+        scaler = torch.amp.GradScaler("cuda", enabled=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            tokenizer_path = tmp_path / "tokenizer.json"
+            tokenizer_path.write_text("test tokenizer", encoding="utf-8")
+            model = torch.nn.Linear(2, 1)
+            optimizer = torch.optim.AdamW(model.parameters(), foreach=False)
+            checkpoint_path = tmp_path / "legacy.pt"
+            torch.save(
+                {
+                    "step": 40,
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "model_config": model_config,
+                    "tokenizer_path": str(tokenizer_path.resolve()),
+                    "config": config,
+                },
+                checkpoint_path,
+            )
+
+            resumed_model = torch.nn.Linear(2, 1)
+            resumed_optimizer = torch.optim.AdamW(
+                resumed_model.parameters(),
+                foreach=False,
+            )
+            step, schedule_total_steps = load_training_checkpoint(
+                checkpoint_path,
+                resumed_model,
+                resumed_optimizer,
+                scaler,
+                model_config,
+                tokenizer_path.resolve(),
+                sha256_file(tokenizer_path),
+                80,
+            )
+
+            self.assertEqual(step, 40)
+            self.assertEqual(schedule_total_steps, 80)
+            with self.assertRaisesRegex(ValueError, "exact tokenizer file path"):
+                load_training_checkpoint(
+                    checkpoint_path,
+                    resumed_model,
+                    resumed_optimizer,
+                    scaler,
+                    model_config,
+                    (tmp_path / "other-tokenizer.json").resolve(),
+                    sha256_file(tokenizer_path),
+                    80,
+                )
 
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA is required for optimizer offload")
     def test_adamw_states_are_offloaded_to_cpu(self):

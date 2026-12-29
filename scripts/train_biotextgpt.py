@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import random
 import sys
@@ -24,6 +25,126 @@ def set_seed(seed):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1_048_576), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def save_training_checkpoint(
+    path: Path,
+    step: int,
+    schedule_total_steps: int,
+    model,
+    optimizer,
+    scaler,
+    model_config,
+    tokenizer_path: Path,
+    tokenizer_sha256: str,
+    config,
+):
+    torch.save(
+        {
+            "step": step,
+            "schedule_total_steps": schedule_total_steps,
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scaler": scaler.state_dict(),
+            "rng_state": {
+                "python": random.getstate(),
+                "torch": torch.get_rng_state(),
+                "cuda": torch.cuda.get_rng_state() if torch.cuda.is_available() else None,
+            },
+            "model_config": model_config,
+            "tokenizer_path": str(tokenizer_path),
+            "tokenizer_sha256": tokenizer_sha256,
+            "config": config,
+        },
+        path,
+    )
+
+
+def load_training_checkpoint(
+    path: Path,
+    model,
+    optimizer,
+    scaler,
+    model_config,
+    tokenizer_path: Path,
+    tokenizer_sha256: str,
+    target_steps: int,
+):
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    if not isinstance(checkpoint, dict):
+        raise ValueError("Checkpoint must contain a training-state dictionary")
+    required = ("step", "model", "optimizer", "model_config")
+    missing = [key for key in required if key not in checkpoint]
+    if missing:
+        raise ValueError(f"Checkpoint is missing required fields: {', '.join(missing)}")
+    if checkpoint["model_config"] != model_config:
+        raise ValueError("Checkpoint model configuration does not match the current configuration")
+
+    saved_tokenizer_hash = checkpoint.get("tokenizer_sha256")
+    if saved_tokenizer_hash is not None:
+        if saved_tokenizer_hash != tokenizer_sha256:
+            raise ValueError("Checkpoint tokenizer does not match the supplied tokenizer")
+    else:
+        saved_tokenizer_path = checkpoint.get("tokenizer_path")
+        if (
+            saved_tokenizer_path is None
+            or Path(saved_tokenizer_path).resolve() != tokenizer_path.resolve()
+        ):
+            raise ValueError(
+                "This older checkpoint has no tokenizer hash; resume with the exact "
+                "tokenizer file path used to create it"
+            )
+
+    step = checkpoint["step"]
+    if not isinstance(step, int) or step < 0:
+        raise ValueError(f"Checkpoint has an invalid training step: {step!r}")
+    if target_steps <= step:
+        raise SystemExit(
+            f"Target max steps ({target_steps}) must be greater than the "
+            f"checkpoint step ({step})."
+        )
+
+    model.load_state_dict(checkpoint["model"])
+    optimizer.load_state_dict(checkpoint["optimizer"])
+    for state in optimizer.state.values():
+        for key, value in state.items():
+            if isinstance(value, torch.Tensor):
+                state[key] = value.cpu()
+
+    scaler_state = checkpoint.get("scaler")
+    if scaler.is_enabled() and scaler_state:
+        scaler.load_state_dict(scaler_state)
+    elif scaler.is_enabled():
+        print("Checkpoint has no AMP scaler state; continuing with a fresh scaler.")
+
+    rng_state = checkpoint.get("rng_state", {})
+    if "python" in rng_state:
+        random.setstate(rng_state["python"])
+    if "torch" in rng_state:
+        torch.set_rng_state(rng_state["torch"].cpu())
+    if torch.cuda.is_available() and rng_state.get("cuda") is not None:
+        torch.cuda.set_rng_state(rng_state["cuda"].cpu())
+    elif not rng_state:
+        print("Checkpoint has no RNG state; continuing from the configured seed.")
+
+    saved_config = checkpoint.get("config", {})
+    saved_training = saved_config.get("training", {})
+    schedule_total_steps = checkpoint.get(
+        "schedule_total_steps",
+        saved_training.get("max_steps"),
+    )
+    if not isinstance(schedule_total_steps, int) or schedule_total_steps < 1:
+        raise ValueError("Checkpoint has no valid learning-rate schedule length")
+
+    return step, schedule_total_steps
 
 
 def tokenize_corpus(tokenizer: Tokenizer, path: Path, batch_chars: int = 1_048_576) -> torch.Tensor:
@@ -107,6 +228,14 @@ def main():
     p.add_argument("--tokenizer", required=True)
     p.add_argument("--validation-corpus", default=None)
     p.add_argument("--max-steps", type=int, default=None)
+    p.add_argument(
+        "--resume",
+        nargs="?",
+        const="auto",
+        default=None,
+        metavar="CHECKPOINT",
+        help="Resume from CHECKPOINT; omit the value to use the configured output checkpoint",
+    )
     args = p.parse_args()
 
     config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
@@ -118,6 +247,8 @@ def main():
         print("GPU:", torch.cuda.get_device_name(0))
 
     tok = Tokenizer.from_file(args.tokenizer)
+    tokenizer_path = Path(args.tokenizer).resolve()
+    tokenizer_sha256 = sha256_file(tokenizer_path)
     token_ids = tokenize_corpus(tok, Path(args.corpus))
     if len(token_ids) < 1000:
         raise SystemExit(
@@ -183,12 +314,34 @@ def main():
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
     use_amp = device.type == "cuda"
 
-    total_steps = args.max_steps or train_cfg["max_steps"]
+    total_steps = args.max_steps if args.max_steps is not None else train_cfg["max_steps"]
+    if total_steps < 1:
+        raise SystemExit("--max-steps must be positive.")
     accum = train_cfg["gradient_accumulation_steps"]
     grad_clip = train_cfg["grad_clip"]
     log_interval = train_cfg["log_interval"]
     checkpoint_dir = Path(config["output"]["checkpoint_dir"])
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+    step = 0
+    schedule_total_steps = total_steps
+    if args.resume is not None:
+        resume_path = (
+            checkpoint_dir / "biotextgpt.pt"
+            if args.resume == "auto"
+            else Path(args.resume)
+        )
+        step, schedule_total_steps = load_training_checkpoint(
+            resume_path,
+            model,
+            optimizer,
+            scaler,
+            model_cfg,
+            tokenizer_path,
+            tokenizer_sha256,
+            total_steps,
+        )
+        print(f"Resumed checkpoint: {resume_path} (step={step})")
 
     def evaluate():
         model.eval()
@@ -211,7 +364,6 @@ def main():
 
     model.train()
     optimizer.zero_grad(set_to_none=True)
-    step = 0
     micro_step = 0
     running_loss = 0.0
     while step < total_steps:
@@ -241,10 +393,15 @@ def main():
 
                 # Linear warmup followed by cosine decay.
                 warmup = train_cfg["warmup_steps"]
-                if step < warmup:
+                if step >= schedule_total_steps:
+                    lr_mult = 0.0
+                elif step < warmup:
                     lr_mult = (step + 1) / max(1, warmup)
                 else:
-                    progress = min(1.0, (step - warmup) / max(1, total_steps - warmup))
+                    progress = min(
+                        1.0,
+                        (step - warmup) / max(1, schedule_total_steps - warmup),
+                    )
                     lr_mult = 0.5 * (1.0 + math.cos(math.pi * progress))
                 lr = train_cfg["min_learning_rate"] + (
                     train_cfg["learning_rate"] - train_cfg["min_learning_rate"]
@@ -269,16 +426,19 @@ def main():
                     print(f"step={step} val_loss={val_loss:.4f} perplexity={math.exp(min(val_loss, 20)):.2f}")
 
                 if step % train_cfg["save_interval"] == 0 or step == total_steps:
-                    payload = {
-                        "step": step,
-                        "model": model.state_dict(),
-                        "optimizer": optimizer.state_dict(),
-                        "model_config": model_cfg,
-                        "tokenizer_path": str(Path(args.tokenizer).resolve()),
-                        "config": config,
-                    }
                     path = checkpoint_dir / "biotextgpt.pt"
-                    torch.save(payload, path)
+                    save_training_checkpoint(
+                        path,
+                        step,
+                        schedule_total_steps,
+                        model,
+                        optimizer,
+                        scaler,
+                        model_cfg,
+                        tokenizer_path,
+                        tokenizer_sha256,
+                        config,
+                    )
                     print("Saved checkpoint:", path)
 
                 if step >= total_steps:
@@ -289,14 +449,18 @@ def main():
 
     # Always save a final checkpoint.
     path = checkpoint_dir / "biotextgpt.pt"
-    torch.save({
-        "step": step,
-        "model": model.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "model_config": model_cfg,
-        "tokenizer_path": str(Path(args.tokenizer).resolve()),
-        "config": config,
-    }, path)
+    save_training_checkpoint(
+        path,
+        step,
+        schedule_total_steps,
+        model,
+        optimizer,
+        scaler,
+        model_cfg,
+        tokenizer_path,
+        tokenizer_sha256,
+        config,
+    )
     print("Training finished. Final checkpoint:", path)
 
 

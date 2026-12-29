@@ -112,6 +112,22 @@ python scripts/train_biotextgpt.py `
 
 For the first smoke test, use a few hundred abstracts and reduce `max_steps` to 20. Confirm the complete pipeline works before increasing the corpus or training duration.
 
+To continue from the latest checkpoint in the configured checkpoint directory, pass `--resume` and increase `--max-steps` to the desired cumulative step count:
+
+```powershell
+python scripts/train_biotextgpt.py `
+  --config configs/biotextgpt.yaml `
+  --corpus data/processed/train.txt `
+  --validation-corpus data/processed/validation.txt `
+  --tokenizer tokenizer/tokenizer.json `
+  --max-steps 10000 `
+  --resume
+```
+
+Here, `10000` is the total target step, not 10,000 additional steps. `--resume CHECKPOINT` can select a specific checkpoint file. Resume restores model weights, AdamW state, mixed-precision scaler state, and random-number-generator state; it checks model/tokenizer compatibility. Keep the same model architecture and optimizer/batch settings, changing only the total `--max-steps` as needed. The saved learning-rate schedule is retained, reaching and then staying at its configured minimum if training continues beyond its original step limit.
+
+Checkpoints created before resume support can also be loaded if the original tokenizer path is unchanged. Those older files did not store scaler or random-number-generator state, so those states start fresh.
+
 ## 6. Generate text
 
 ```powershell
