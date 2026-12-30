@@ -102,30 +102,43 @@ class DNAKmerTokenizer:
         return "".join(chars)
 
     def decode(self, token_ids: list[int]) -> str:
-        """
-        Decode non-overlapping or overlapping k-mer tokens.
-
-        For stride=1, overlapping bases are checked before concatenation.
-        UNK and special tokens are represented as N.
-        """
+        """Decode K-mer tokens into a DNA sequence."""
 
         result = ""
 
         for token_id in token_ids:
+
+            # Skip special tokens.
             if token_id < self.kmer_offset:
                 continue
 
+            # Decode one K-mer.
             kmer = self.decode_kmer(token_id)
 
+            # First K-mer.
             if not result:
                 result = kmer
-            elif self.stride == 1:
-                if result[-(self.k - 1):] == kmer[:self.k - 1]:
-                    result += kmer[-1:]
-                else:
-                    result += kmer
-            else:
+                continue
+
+            # Number of overlapping bases.
+            overlap = self.k - self.stride
+
+            # No overlap: concatenate directly.
+            if overlap <= 0:
                 result += kmer
+                continue
+
+            # Check overlapping bases.
+            if result[-overlap:] == kmer[:overlap]:
+
+                # Append only new bases.
+                result += kmer[overlap:]
+
+            else:
+                raise ValueError(
+                    f"Inconsistent overlapping k-mers: "
+                    f"{result[-overlap:]} != {kmer[:overlap]}"
+                )
 
         return result
 

@@ -6,7 +6,7 @@ GenomeGPT is a staged research project for human biology and bioinformatics.
 The roadmap is:
 
 - V1: BioTextGPT — biomedical text language model.
-- V2: DNA-GPT — nucleotide sequence representation/modeling.
+- V2: DNA k-mer Transformer encoder trained with masked language modeling.
 - V3: multimodal integration of text, DNA, RNA, protein, expression and biological relations.
 
 The stages are intentionally separated. V1 does not treat FASTA/GFF3/VCF files as ordinary prose.
@@ -101,10 +101,28 @@ Permitted biomedical text
 
 Do not include raw genomic sequence files in the V1 text corpus. Keep abstracts and sequence records in separate pipelines.
 
-## 6. V2 and V3
+## 6. V2: DNA masked-language-model baseline
 
-V2 adds a separate DNA sequence model and sequence-specific objectives. V3 investigates cross-modal alignment and task heads. Multimodal fusion should only be attempted after each modality has an independently validated baseline.
+The repository includes an initial DNA MLM implementation in `genome_models/dna/` and `scripts/train_dna_mlm.py`. It is independent of the V1 text tokenizer and model:
 
-## 7. Safety and intended use
+```text
+separate train/validation JSONL
+ -> 6-mer tokenizer (configurable k and stride)
+ -> fixed-length token windows
+ -> span masking with overlap guard
+ -> bidirectional Transformer encoder
+ -> masked-token cross entropy
+ -> latest/best checkpoints + JSONL metrics
+```
+
+The JSONL loader indexes sequence records by file offset rather than retaining all DNA strings in RAM. The training entry point expects separate files at `data/processed/dna/train.jsonl` and `data/processed/dna/validation.jsonl` unless the defaults in `DNATrainingConfig` are changed in code.
+
+The current default is `k=6`, `stride=1`, vocabulary size `4**6 + 5 = 4101`, max sequence length 1024, hidden size 1024, 6 encoder layers and 8 attention heads. Evaluation is MLM loss on held-out regions; this baseline does not establish biological utility or support clinical use.
+
+## 7. V3
+
+V3 investigates cross-modal alignment and task heads. Multimodal fusion should only be attempted after each modality has an independently validated baseline.
+
+## 8. Safety and intended use
 
 The system is for education and research. It is not a medical device and must not provide personal diagnosis, treatment recommendations or individual genetic-risk conclusions. Controlled-access human data requires appropriate authorization and governance.

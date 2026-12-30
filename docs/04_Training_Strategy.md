@@ -46,7 +46,7 @@
 - Hallucination and citation checks.
 - Duplicate/leakage checks.
 
-## 2. Initial hyperparameters
+## 2. V1 initial hyperparameters
 
 See `configs/biotextgpt.yaml`. They are starting values, not guaranteed optimal settings.
 
@@ -63,7 +63,7 @@ See `configs/biotextgpt.yaml`. They are starting values, not guaranteed optimal 
 
 For a very small dataset, overfitting can happen quickly. More steps are not automatically better.
 
-## 3. Checkpoint contents
+## 3. V1 checkpoint contents
 
 Each checkpoint should preserve:
 
@@ -77,7 +77,46 @@ Each checkpoint should preserve:
 - code revision
 - PyTorch and CUDA versions
 
-## 4. Evaluation rules
+## 4. V2 DNA MLM training
+
+The DNA training entry point is `scripts/train_dna_mlm.py`. It uses the defaults in `DNAConfig` and `DNATrainingConfig`; unlike V1, it does not currently accept a YAML configuration file. Its input files are separate JSONL datasets:
+
+- training: `data/processed/dna/train.jsonl`
+- validation: `data/processed/dna/validation.jsonl`
+
+Each line needs a string `sequence` field. Build the files from permitted reference/sequence sources while retaining source, assembly, chromosome/contig, coordinates, strand and checksum metadata. The loader does not filter records using a `split` field; train/validation separation must already be represented by separate files and non-overlapping genomic regions.
+
+The default model uses 6-mer tokens (`k=6`, `stride=1`), a vocabulary of 4,101 IDs, a maximum window of 1,024 tokens, `d_model=1024`, 6 encoder layers and 8 attention heads. The data pipeline applies span MLM masking to about 15% of valid k-mers, with mean span length 3 and an overlap guard for overlapping k-mers. The objective is bidirectional masked-token cross entropy, not V1's causal next-token objective.
+
+Run the default 1,000 optimizer-step training:
+
+```powershell
+python scripts/train_dna_mlm.py `
+  --device auto `
+  --precision auto
+```
+
+The default micro-batch is 2 with gradient accumulation 8 (effective batch size 16). `--precision auto` selects BF16 when supported, otherwise FP16 on CUDA; CPU and `--precision fp32` use full precision. `--device` accepts `auto`, `cuda` or `cpu`. `--max-steps`, `--batch-size`, `--warmup-ratio` / `--warmup-steps`, `--eval-interval`, `--save-interval` and `--output-dir` can override run settings.
+
+The trainer uses AdamW, linear warmup followed by cosine decay, gradient clipping and periodic validation. Loss is accumulated weighted by the number of unmasked target tokens; non-finite updates and batches with no target tokens are skipped. Validation is performed at the configured interval and at the final step.
+
+Output defaults to `checkpoints/dna/`:
+
+- `latest.pt`: resumable model, optimizer, scheduler, scaler (if enabled), RNG states, completed step, configs and best validation loss.
+- `best.pt`: checkpoint with the lowest finite validation loss observed.
+- `training_log.jsonl`: append-only train and validation metrics; resume preserves and appends to this log.
+
+To resume from `latest.pt`, increase `--max-steps` to a cumulative target larger than the checkpoint's completed step:
+
+```powershell
+python scripts/train_dna_mlm.py `
+  --max-steps 2000 `
+  --resume
+```
+
+`--resume CHECKPOINT` loads a specific checkpoint. If resuming at the existing `max_steps` without increasing it, the trainer reports that the target has already been reached and exits without further updates. Preserve compatible model dimensions, tokenizer `k`/stride and data preprocessing between runs.
+
+## 5. Evaluation rules
 
 - Do not use training documents for validation.
 - Group by PMID/publication to avoid abstract variants leaking across splits.
@@ -86,10 +125,10 @@ Each checkpoint should preserve:
 - Do not describe text fluency as biological correctness.
 - For gene/variant claims, retrieve primary database records and preserve evidence links.
 
-## 5. V2 and V3 gates
+## 6. V2 and V3 gates
 
-V2 starts when V1's data and training pipeline is reproducible. V3 starts only when each modality has a validated data pipeline and baseline. Do not use a single aggregate score to hide weak modalities.
+V2's initial MLM training path is implemented, but it is only a representation-learning baseline. Evaluate it on held-out genomic regions and defined downstream tasks before making claims about biological performance. V3 starts only when each modality has a validated data pipeline and baseline. Do not use a single aggregate score to hide weak modalities.
 
-## 6. Intended use
+## 7. Intended use
 
 Research and education only. No clinical diagnosis, treatment selection or individual genetic-risk prediction. Any future clinical application would require a separate regulatory, privacy, security and clinical-validation program.

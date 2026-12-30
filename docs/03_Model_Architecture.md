@@ -64,17 +64,53 @@ Start conservatively:
 
 Profile actual memory. Model weights alone do not determine training memory; gradients, optimizer states and activations also consume VRAM.
 
-## 6. V2: DNA-GPT (separate model)
+## 6. V2: DNA k-mer masked-language model
 
-V2 is a separate sequence model. Initial experiments should compare:
+The current V2 implementation is an encoder-only, bidirectional Transformer for masked-token representation learning. It is separate from the V1 BPE tokenizer and causal language model.
 
-- character-level DNA: A/C/G/T/N
-- overlapping k-mer tokens
-- reverse-complement augmentation only for tasks where strand symmetry is valid
-- masked-token prediction for representation learning
-- sequence classification heads for clearly defined tasks
+### Tokenizer and vocabulary
 
-For long genomic contexts, quadratic attention becomes expensive. Begin with short windows and measure performance before exploring long-context architectures.
+The default tokenizer uses `k=6` and `stride=1`. Each A/C/G/T base maps to a base-4 digit (`A=0`, `C=1`, `G=2`, `T=3`); the k-mer is encoded as a base-4 integer and shifted by 5 to reserve special IDs:
+
+| ID | Token |
+|---:|---|
+| 0 | PAD |
+| 1 | UNK |
+| 2 | MASK |
+| 3 | CLS |
+| 4 | SEP |
+| 5 through 4100 | all 4,096 six-mers |
+
+Thus `vocab_size = 4**k + 5` (4,101 by default). Input is uppercased and U is normalized to T. Any k-mer containing a non-ACGT base becomes UNK. The decoder skips IDs below the ordinary k-mer offset. For overlapping tokens, it merges the shared `k - stride` bases only if they agree; inconsistent overlaps raise `ValueError` rather than silently concatenating a corrupted sequence. With `stride >= k`, decoded k-mers are concatenated without overlap.
+
+### Encoder and prediction head
+
+| Parameter | Default |
+|---|---:|
+| maximum token window | 1,024 |
+| hidden dimension (`d_model`) | 1,024 |
+| encoder layers | 6 |
+| attention heads | 8 |
+| feed-forward dimension | 1,024 |
+| activation | GELU |
+| dropout | 0.1 |
+| normalization | pre-norm Transformer encoder |
+| position representation | learned absolute embeddings |
+| input/output token weights | tied |
+
+The current `DNAConfig` default hidden dimension is 1,024 (increased from 256). It must be divisible by the number of attention heads. These defaults are a starting configuration; estimate memory and benchmark on the target hardware before long runs.
+
+The encoder is bidirectional: visible positions may attend to visible positions on either side. The MLM head applies a dense layer, GELU, LayerNorm and a vocabulary projection. Padding positions are excluded with the attention mask. The loss is cross entropy only at label positions; labels equal to `-100` are ignored.
+
+### Span masking and overlap guard
+
+By default, the data pipeline selects roughly 15% of valid k-mer positions in spans with mean length 3. Selected target tokens use the 80% MASK / 10% random valid k-mer / 10% unchanged corruption rule. Unknown tokens are not selected as prediction targets.
+
+With the overlap guard enabled, if a selected target k-mer covers nucleotide bases that are also represented by neighboring k-mers, those neighboring tokens are masked too. They remain labeled `-100`, so only original selected target positions contribute to loss. This reduces direct leakage of the target k-mer's bases through overlapping input tokens.
+
+The JSONL-backed dataset indexes record byte offsets and reads sequences on demand. Long records are divided into windows up to 1,024 tokens; windows shorter than the configured minimum (32 by default) are skipped. Keep train and validation files region-disjoint before windowing.
+
+For long genomic contexts, quadratic attention becomes expensive. Begin with short windows and measure performance before exploring long-context architectures. Reverse-complement augmentation should only be used for tasks where strand symmetry is valid.
 
 ## 7. V3: multimodal integration
 

@@ -1,13 +1,12 @@
-# GenomeGPT — V1 BioTextGPT starter
+# GenomeGPT — biomedical text and DNA MLM starter
 
-This repository is a research/education starter for a small biomedical-text GPT trained from scratch.
-It deliberately separates V1 text modeling from V2 DNA sequence modeling.
+This repository is a research/education starter with two separate training paths: V1 biomedical-text GPT and a V2 DNA k-mer masked-language-model baseline.
 
 ## Scope
 
 - V1: BioTextGPT, a decoder-only Transformer for biomedical text.
 - NCBI acquisition: PubMed metadata/abstracts via NCBI E-utilities and reference assembly download via NCBI Datasets CLI.
-- V2 preparation: preserve reference assembly FASTA/GFF3 files as raw inputs; do not feed raw DNA into the V1 text corpus.
+- V2: DNA k-mer Transformer encoder trained with masked language modeling from separate JSONL sequence files.
 - V3 is out of scope for this starter.
 
 This is not a clinical model and must not be used for diagnosis, treatment, or individual genetic-risk decisions.
@@ -43,6 +42,7 @@ GenomeGPT/
   data/
     raw/pubmed/
     processed/
+      dna/
     tokenized/
     evaluation/
   docs/
@@ -56,13 +56,19 @@ GenomeGPT/
     prepare_corpus.py
     train_tokenizer.py
     train_biotextgpt.py
+    train_dna_mlm.py
     generate.py
+  genome_models/dna/
+    config.py
+    dataset.py
+    model.py
   src/genomegpt/
     __init__.py
     model.py
     data.py
     tokenizer_utils.py
   checkpoints/
+    dna/
   requirements.txt
 ```
 
@@ -139,7 +145,48 @@ python scripts/generate.py `
 
 Generation is experimental and may produce false, fabricated, or scientifically misleading statements.
 
-## 7. Download a reference assembly for V2
+## 7. Train the DNA MLM baseline (V2)
+
+The DNA pipeline is separate from BioTextGPT. Prepare distinct training and validation JSONL files at the configured defaults:
+
+- `data/processed/dna/train.jsonl`
+- `data/processed/dna/validation.jsonl`
+
+Each line is one JSON object with a DNA `sequence`. The other fields below are useful provenance fields; the current dataset loader reads `sequence` and does not split a shared file by its `split` field.
+
+```json
+{"chromosome":"chr22","start":1000,"end":1048,"sequence":"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT","split":"train"}
+```
+
+Create train and validation files from non-overlapping biological regions to avoid sequence leakage. The current repository does not include a FASTA-to-JSONL preparation command.
+
+Run with the default 1,000 optimizer updates:
+
+```powershell
+python scripts/train_dna_mlm.py `
+  --device auto `
+  --precision auto
+```
+
+The command accepts `--device auto|cuda|cpu`, `--precision auto|bf16|fp16|fp32`, `--batch-size`, `--max-steps`, `--warmup-ratio` or `--warmup-steps`, `--eval-interval`, `--save-interval`, and `--output-dir`. Default paths and remaining hyperparameters are in `DNATrainingConfig` in `genome_models/dna/config.py`. The default model uses 6-base k-mers with stride 1, a 1,024-token window, 1,024 hidden dimensions, 6 encoder layers, and 8 attention heads.
+
+Checkpoints and metrics are written under `checkpoints/dna/` by default:
+
+- `latest.pt` is the latest resumable training state.
+- `best.pt` is saved when validation loss improves.
+- `training_log.jsonl` appends train/validation metrics.
+
+To continue from the latest checkpoint, raise `--max-steps` to the desired cumulative optimizer-step target:
+
+```powershell
+python scripts/train_dna_mlm.py `
+  --max-steps 2000 `
+  --resume
+```
+
+Use `--resume CHECKPOINT` to select a checkpoint explicitly. Resume restores model, optimizer, scheduler, scaler (when enabled), RNG states, completed step, and best validation loss. Keep the model shape and tokenizer settings compatible with the checkpoint. `--max-steps` is a total target, not an additional-step count.
+
+## 8. Download a reference assembly
 
 Install NCBI Datasets CLI following its official installation instructions:
 https://www.ncbi.nlm.nih.gov/datasets/docs/v2/
@@ -155,7 +202,7 @@ python scripts/download_reference_genome.py `
 The script invokes `datasets download genome accession ... --include genome,gff3,rna,protein`.
 The human reference assembly is public reference data, not an individual's genome. Verify assembly version and package contents before downstream analysis.
 
-## 8. Hardware notes for RTX 5060 Laptop GPU (8 GB)
+## 9. Hardware notes for RTX 5060 Laptop GPU (8 GB)
 
 - Start with micro-batch size 1 and gradient accumulation 8.
 - Start with context length 512.
@@ -165,8 +212,9 @@ The human reference assembly is public reference data, not an individual's genom
 - Monitor actual peak VRAM. The 8 GB limit is not a guarantee that every batch/configuration will fit.
 - Avoid running another large embedding/LLM model on the GPU during training.
 - On Windows, begin with `num_workers: 0` for DataLoader stability.
+- The DNA model defaults to a larger 1,024-dimensional encoder than the previous 256-dimensional default. Profile it on the target GPU and lower the model configuration in code if it does not fit.
 
-## 9. Important data and scientific safeguards
+## 10. Important data and scientific safeguards
 
 - A publicly reachable URL does not automatically grant permission to scrape, train on, or redistribute its content.
 - Keep source URL, retrieval date, database accession, version/release, license/terms, and access status with every record.
@@ -174,13 +222,13 @@ The human reference assembly is public reference data, not an individual's genom
 - Do not download or train on controlled-access human genomic data without the required approvals and authorization.
 - Do not put identifiable human genetic data into this project.
 - Keep evaluation papers and benchmark records separate from training data to reduce leakage.
+- Keep DNA train/validation regions separate; overlapping k-mer windows from the same genomic region must not cross splits.
 - This prototype is for research and education, not clinical use.
 
-## 10. Next milestones
+## 11. Next milestones
 
-1. Validate NCBI acquisition and provenance.
+1. Validate NCBI acquisition and provenance for both text and sequence inputs.
 2. Inspect corpus quality and remove duplicates/boilerplate.
-3. Verify tokenizer vocabulary and tokenization examples.
-4. Run a 20-step smoke test.
-5. Add validation split and perplexity tracking.
-6. Build V2 DNA tokenizer/model as a separate sequence-learning pipeline.
+3. Verify DNA tokenization, masking, and split isolation on a small fixture.
+4. Run short V1 and DNA MLM smoke tests.
+5. Evaluate DNA representations on a defined downstream task before making biological-performance claims.

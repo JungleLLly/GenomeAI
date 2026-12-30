@@ -68,7 +68,26 @@ The accession is a specific assembly record. Verify the current assembly metadat
 | JSON / XML | API records | schema-aware parsing |
 | BigWig / BigBed | genome tracks | interval/track tools |
 
-## 6. Canonical identity and assembly
+## 6. DNA MLM JSONL input
+
+The DNA training entry point reads JSONL sequence files, separate from the V1 biomedical-text corpus. The default paths are:
+
+- `data/processed/dna/train.jsonl`
+- `data/processed/dna/validation.jsonl`
+
+Each non-empty line must be a JSON object with a string `sequence` field. The loader accepts additional provenance fields, for example:
+
+```json
+{"chromosome":"chr22","start":1000,"end":1048,"sequence":"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT","split":"train"}
+```
+
+The current loader uses `sequence` and does not filter records using `split`; create physically separate train and validation files. Split by chromosome or non-overlapping genomic regions before windowing, and keep assembly, coordinates, strand, and source metadata with the records. Do not put adjacent/overlapping regions from the same locus in different splits.
+
+The loader builds a byte-offset index and reads sequence records on demand, so DNA strings are not all retained in RAM. Each record is tokenized into k-mers and divided into windows up to `max_length` tokens (default 1024). Windows shorter than `min_window_tokens` (default 32) are skipped, including a short trailing remainder. Ambiguous bases produce the `UNK` token and are excluded from MLM target positions.
+
+The training code does not currently provide FASTA-to-JSONL conversion. Preserve original FASTA files and checksums, and generate the processed JSONL with a provenance-aware preprocessing step before training.
+
+## 7. Canonical identity and assembly
 
 Maintain explicit identifiers:
 
@@ -83,7 +102,7 @@ Do not assume that symbols are unique or stable. Preserve synonyms separately.
 
 For genomic coordinates, store assembly (for example, GRCh38), chromosome/contig accession, coordinate convention (0-based half-open or 1-based closed), strand and annotation release. Do not mix GRCh37 and GRCh38 coordinates without an explicit liftover process and validation.
 
-## 7. Data quality
+## 8. Data quality
 
 - Deduplicate by stable accession and content checksum.
 - Keep source-specific raw data immutable.
@@ -93,6 +112,6 @@ For genomic coordinates, store assembly (for example, GRCh38), chromosome/contig
 - Keep train/validation/test splits grouped by source record or publication to reduce leakage.
 - Preserve retraction/correction status for literature when available.
 
-## 8. Privacy, access and licensing
+## 9. Privacy, access and licensing
 
 Use reference genomes and public datasets with appropriate reuse terms for the initial project. Do not download or process controlled-access human genomic data without authorization. A public portal does not imply every dataset is unrestricted. Do not place identifiable human genetic data in the training corpus.

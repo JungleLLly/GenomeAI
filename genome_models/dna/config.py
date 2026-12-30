@@ -24,7 +24,7 @@ class DNAConfig:
 
     max_length: int = 1024
 
-    d_model: int = 256
+    d_model: int = 1024
     num_layers: int = 6
     num_heads: int = 8
     dim_feedforward: int = 1024
