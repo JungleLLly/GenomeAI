@@ -1,12 +1,12 @@
 # GenomeGPT — biomedical text and DNA MLM starter
 
-This repository is a research/education starter with two separate training paths: V1 biomedical-text GPT and a V2 DNA k-mer masked-language-model baseline.
+This repository is a research/education starter with separate training paths: V1 biomedical-text GPT and V2 DNA/RNA k-mer masked-language-model baselines.
 
 ## Scope
 
 - V1: BioTextGPT, a decoder-only Transformer for biomedical text.
 - NCBI acquisition: PubMed metadata/abstracts via NCBI E-utilities and reference assembly download via NCBI Datasets CLI.
-- V2: DNA k-mer Transformer encoder trained with masked language modeling from separate JSONL sequence files.
+- V2: DNA and RNA k-mer Transformer encoders trained with masked language modeling from separate JSONL sequence files.
 - V3 is out of scope for this starter.
 
 This is not a clinical model and must not be used for diagnosis, treatment, or individual genetic-risk decisions.
@@ -158,7 +158,7 @@ Each line is one JSON object with a DNA `sequence`. The other fields below are u
 {"chromosome":"chr22","start":1000,"end":1048,"sequence":"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT","split":"train"}
 ```
 
-Create train and validation files from non-overlapping biological regions to avoid sequence leakage. The current repository does not include a FASTA-to-JSONL preparation command.
+Create DNA train and validation files from non-overlapping biological regions to avoid sequence leakage. A DNA-specific FASTA-to-JSONL preparation command is not currently included.
 
 Run with the default 1,000 optimizer updates:
 
@@ -186,7 +186,49 @@ python scripts/train_dna_mlm.py `
 
 Use `--resume CHECKPOINT` to select a checkpoint explicitly. Resume restores model, optimizer, scheduler, scaler (when enabled), RNG states, completed step, and best validation loss. Keep the model shape and tokenizer settings compatible with the checkpoint. `--max-steps` is a total target, not an additional-step count.
 
-## 8. Download a reference assembly
+## 8. Prepare RNA/transcript sequences (V2)
+
+Download NCBI transcript sequences from accession IDs or a text list:
+
+```powershell
+python scripts/download_rna_transcripts.py `
+  --accession NM_000546.6 NR_000001.1 `
+  --output data/raw/ncbi/rna/transcripts.fasta
+```
+
+Or use one accession per line:
+
+```text
+NM_000546.6
+NR_000001.1
+```
+
+```powershell
+python scripts/download_rna_transcripts.py `
+  --accession-file data/raw/ncbi/rna/accessions.txt
+```
+
+Convert transcript FASTA into provenance-preserving JSONL:
+
+```powershell
+python scripts/prepare_rna.py `
+  --input data/raw/ncbi/rna/transcripts.fasta `
+  --output-dir data/processed/rna
+```
+
+The transcript identifier is used for deterministic train/validation/test assignment, reducing leakage between chunks of the same transcript. T in source FASTA is normalized to U; processed sequences contain A/C/G/U and N for ambiguous bases.
+
+Train the RNA k-mer masked-language-model baseline:
+
+```powershell
+python scripts/train_rna_mlm.py `
+  --device auto `
+  --precision auto
+```
+
+Outputs follow the DNA training pattern under `checkpoints/rna/`: `latest.pt`, `best.pt`, and `training_log.jsonl`.
+
+## 9. Download a reference assembly
 
 Install NCBI Datasets CLI following its official installation instructions:
 https://www.ncbi.nlm.nih.gov/datasets/docs/v2/

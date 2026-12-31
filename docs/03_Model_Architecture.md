@@ -64,13 +64,13 @@ Start conservatively:
 
 Profile actual memory. Model weights alone do not determine training memory; gradients, optimizer states and activations also consume VRAM.
 
-## 6. V2: DNA k-mer masked-language model
+## 6. V2: DNA and RNA k-mer masked-language models
 
-The current V2 implementation is an encoder-only, bidirectional Transformer for masked-token representation learning. It is separate from the V1 BPE tokenizer and causal language model.
+The V2 sequence baselines are encoder-only, bidirectional Transformers for masked-token representation learning. DNA and RNA use separate models/tokenizers/checkpoints and remain separate from the V1 BPE tokenizer and causal language model.
 
 ### Tokenizer and vocabulary
 
-The default tokenizer uses `k=6` and `stride=1`. Each A/C/G/T base maps to a base-4 digit (`A=0`, `C=1`, `G=2`, `T=3`); the k-mer is encoded as a base-4 integer and shifted by 5 to reserve special IDs:
+Both tokenizers use `k=6` and `stride=1` by default. Each four-base alphabet maps to base-4 digits (`A=0`, `C=1`, `G=2`, `T=3` for DNA; `A=0`, `C=1`, `G=2`, `U=3` for RNA); each k-mer is encoded as a base-4 integer and shifted by 5 to reserve special IDs:
 
 | ID | Token |
 |---:|---|
@@ -81,14 +81,14 @@ The default tokenizer uses `k=6` and `stride=1`. Each A/C/G/T base maps to a bas
 | 4 | SEP |
 | 5 through 4100 | all 4,096 six-mers |
 
-Thus `vocab_size = 4**k + 5` (4,101 by default). Input is uppercased and U is normalized to T. Any k-mer containing a non-ACGT base becomes UNK. The decoder skips IDs below the ordinary k-mer offset. For overlapping tokens, it merges the shared `k - stride` bases only if they agree; inconsistent overlaps raise `ValueError` rather than silently concatenating a corrupted sequence. With `stride >= k`, decoded k-mers are concatenated without overlap.
+Thus each modality has `vocab_size = 4**k + 5` (4,101 by default). DNA input is uppercased and U is normalized to T; RNA input is uppercased and T is normalized to U. Any k-mer containing a non-alphabet base becomes UNK. The decoder skips IDs below the ordinary k-mer offset. For overlapping tokens, it merges the shared `k - stride` bases only if they agree; inconsistent overlaps raise `ValueError` rather than silently concatenating a corrupted sequence. With `stride >= k`, decoded k-mers are concatenated without overlap.
 
 ### Encoder and prediction head
 
 | Parameter | Default |
 |---|---:|
 | maximum token window | 1,024 |
-| hidden dimension (`d_model`) | 1,024 |
+| hidden dimension (`d_model`) | 1,024 (DNA); 256 (RNA) |
 | encoder layers | 6 |
 | attention heads | 8 |
 | feed-forward dimension | 1,024 |
@@ -98,7 +98,7 @@ Thus `vocab_size = 4**k + 5` (4,101 by default). Input is uppercased and U is no
 | position representation | learned absolute embeddings |
 | input/output token weights | tied |
 
-The current `DNAConfig` default hidden dimension is 1,024 (increased from 256). It must be divisible by the number of attention heads. These defaults are a starting configuration; estimate memory and benchmark on the target hardware before long runs.
+The current `DNAConfig` default hidden dimension is 1,024 (increased from 256); `RNAConfig` defaults to 256. Hidden dimensions must be divisible by the number of attention heads. These defaults are starting configurations; estimate memory and benchmark on the target hardware before long runs.
 
 The encoder is bidirectional: visible positions may attend to visible positions on either side. The MLM head applies a dense layer, GELU, LayerNorm and a vocabulary projection. Padding positions are excluded with the attention mask. The loss is cross entropy only at label positions; labels equal to `-100` are ignored.
 

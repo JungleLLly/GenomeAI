@@ -98,6 +98,12 @@ python scripts/train_dna_mlm.py `
 
 The default micro-batch is 2 with gradient accumulation 8 (effective batch size 16). `--precision auto` selects BF16 when supported, otherwise FP16 on CUDA; CPU and `--precision fp32` use full precision. `--device` accepts `auto`, `cuda` or `cpu`. `--max-steps`, `--batch-size`, `--warmup-ratio` / `--warmup-steps`, `--eval-interval`, `--save-interval` and `--output-dir` can override run settings.
 
+## 5. V2 RNA/transcript MLM training
+
+The RNA sequence path downloads NCBI Nucleotide transcript FASTA by RefSeq/GenBank accession with `scripts/download_rna_transcripts.py`, then uses `scripts/prepare_rna.py` to normalize T to U, preserve transcript/gene identifiers and checksums, and assign each transcript deterministically to train, validation or test. Chunks from one transcript remain in one split to avoid transcript-level leakage. The resulting JSONL files live under `data/processed/rna/`.
+
+Train the independent RNA k-mer MLM baseline with `scripts/train_rna_mlm.py`. It uses a four-base A/C/G/U vocabulary and the same bidirectional encoder/overlap-guard MLM approach as the DNA path. Checkpoints are written separately to `checkpoints/rna/`; do not load a DNA checkpoint as an RNA checkpoint without an explicit vocabulary/compatibility evaluation.
+
 The trainer uses AdamW, linear warmup followed by cosine decay, gradient clipping and periodic validation. Loss is accumulated weighted by the number of unmasked target tokens; non-finite updates and batches with no target tokens are skipped. Validation is performed at the configured interval and at the final step.
 
 Output defaults to `checkpoints/dna/`:

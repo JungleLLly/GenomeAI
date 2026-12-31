@@ -6,7 +6,7 @@ GenomeGPT is a staged research project for human biology and bioinformatics.
 The roadmap is:
 
 - V1: BioTextGPT — biomedical text language model.
-- V2: DNA k-mer Transformer encoder trained with masked language modeling.
+- V2: DNA and RNA/transcript k-mer Transformer encoders trained with masked language modeling.
 - V3: multimodal integration of text, DNA, RNA, protein, expression and biological relations.
 
 The stages are intentionally separated. V1 does not treat FASTA/GFF3/VCF files as ordinary prose.
@@ -101,9 +101,9 @@ Permitted biomedical text
 
 Do not include raw genomic sequence files in the V1 text corpus. Keep abstracts and sequence records in separate pipelines.
 
-## 6. V2: DNA masked-language-model baseline
+## 6. V2: DNA and RNA masked-language-model baselines
 
-The repository includes an initial DNA MLM implementation in `genome_models/dna/` and `scripts/train_dna_mlm.py`. It is independent of the V1 text tokenizer and model:
+The repository includes separate DNA and RNA MLM implementations in `genome_models/dna/` and `genome_models/rna/`. RNA transcript FASTA can be acquired with `scripts/download_rna_transcripts.py`, normalized and split with `scripts/prepare_rna.py`, then trained with `scripts/train_rna_mlm.py`. Both modalities are independent of the V1 text tokenizer and model:
 
 ```text
 separate train/validation JSONL
@@ -115,7 +115,7 @@ separate train/validation JSONL
  -> latest/best checkpoints + JSONL metrics
 ```
 
-The JSONL loader indexes sequence records by file offset rather than retaining all DNA strings in RAM. The training entry point expects separate files at `data/processed/dna/train.jsonl` and `data/processed/dna/validation.jsonl` unless the defaults in `DNATrainingConfig` are changed in code.
+The DNA and RNA JSONL loaders index sequence records by file offset rather than retaining all sequences in RAM. The RNA preparation pipeline assigns entire transcripts to a single split before chunking, avoiding transcript-level train/validation/test leakage.
 
 The current default is `k=6`, `stride=1`, vocabulary size `4**6 + 5 = 4101`, max sequence length 1024, hidden size 1024, 6 encoder layers and 8 attention heads. Evaluation is MLM loss on held-out regions; this baseline does not establish biological utility or support clinical use.
 
