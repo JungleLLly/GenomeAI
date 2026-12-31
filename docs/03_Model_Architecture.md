@@ -112,7 +112,13 @@ The JSONL-backed dataset indexes record byte offsets and reads sequences on dema
 
 For long genomic contexts, quadratic attention becomes expensive. Begin with short windows and measure performance before exploring long-context architectures. Reverse-complement augmentation should only be used for tasks where strand symmetry is valid.
 
-## 7. V3: multimodal integration
+## 7. V2: protein amino-acid masked-language model
+
+The protein baseline uses `AminoAcidTokenizer`, a character-level mapping rather than k-mers. Its vocabulary reserves IDs 0–4 for PAD, UNK, MASK, CLS and SEP, followed by the 20 canonical residues and B, Z, J, X, U and O. Invalid FASTA symbols are normalized to X during preparation. Protein sequences are split by accession before chunking, and each residue has one token.
+
+The encoder is a bidirectional Transformer with learned positional embeddings and a tied MLM decoder. By default, it uses `d_model=256`, 6 layers, 8 attention heads and a 1,024-residue window. The masking objective selects 15% of residue tokens with the 80% MASK / 10% random amino acid / 10% unchanged rule. Unlike overlapping nucleotide k-mers, protein residues do not need an overlap guard.
+
+## 8. V3: multimodal integration
 
 Only after independent modality baselines:
 

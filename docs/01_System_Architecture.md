@@ -6,7 +6,7 @@ GenomeGPT is a staged research project for human biology and bioinformatics.
 The roadmap is:
 
 - V1: BioTextGPT — biomedical text language model.
-- V2: DNA and RNA/transcript k-mer Transformer encoders trained with masked language modeling.
+- V2: DNA and RNA/transcript k-mer encoders plus an amino-acid protein Transformer, trained with masked language modeling.
 - V3: multimodal integration of text, DNA, RNA, protein, expression and biological relations.
 
 The stages are intentionally separated. V1 does not treat FASTA/GFF3/VCF files as ordinary prose.
@@ -101,13 +101,13 @@ Permitted biomedical text
 
 Do not include raw genomic sequence files in the V1 text corpus. Keep abstracts and sequence records in separate pipelines.
 
-## 6. V2: DNA and RNA masked-language-model baselines
+## 6. V2: DNA, RNA and protein masked-language-model baselines
 
-The repository includes separate DNA and RNA MLM implementations in `genome_models/dna/` and `genome_models/rna/`. RNA transcript FASTA can be acquired with `scripts/download_rna_transcripts.py`, normalized and split with `scripts/prepare_rna.py`, then trained with `scripts/train_rna_mlm.py`. Both modalities are independent of the V1 text tokenizer and model:
+The repository includes separate DNA, RNA and protein MLM implementations under `genome_models/`. RNA transcript FASTA can be acquired with `scripts/download_rna_transcripts.py`, normalized and split with `scripts/prepare_rna.py`, then trained with `scripts/train_rna_mlm.py`. Protein FASTA can be acquired from NCBI by accession with `scripts/download_ncbi_proteins.py` or as an assembly package via NCBI Datasets, prepared by `scripts/prepare_protein.py`, then trained with `scripts/train_protein_mlm.py`. These modalities are independent of the V1 text tokenizer and model:
 
 ```text
 separate train/validation JSONL
- -> 6-mer tokenizer (configurable k and stride)
+ -> sequence-specific tokenizer (DNA/RNA 6-mers; protein amino-acid characters)
  -> fixed-length token windows
  -> span masking with overlap guard
  -> bidirectional Transformer encoder
@@ -115,7 +115,7 @@ separate train/validation JSONL
  -> latest/best checkpoints + JSONL metrics
 ```
 
-The DNA and RNA JSONL loaders index sequence records by file offset rather than retaining all sequences in RAM. The RNA preparation pipeline assigns entire transcripts to a single split before chunking, avoiding transcript-level train/validation/test leakage.
+The DNA, RNA and protein JSONL loaders index sequence records by file offset rather than retaining all sequences in RAM. The RNA/protein preparation pipelines assign complete transcripts/proteins to one split before chunking, preventing entity-level train/validation/test leakage.
 
 The current default is `k=6`, `stride=1`, vocabulary size `4**6 + 5 = 4101`, max sequence length 1024, hidden size 1024, 6 encoder layers and 8 attention heads. Evaluation is MLM loss on held-out regions; this baseline does not establish biological utility or support clinical use.
 

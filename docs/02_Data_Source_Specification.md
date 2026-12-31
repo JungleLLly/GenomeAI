@@ -87,7 +87,15 @@ The loader builds a byte-offset index and reads sequence records on demand, so D
 
 The training code does not currently provide FASTA-to-JSONL conversion. Preserve original FASTA files and checksums, and generate the processed JSONL with a provenance-aware preprocessing step before training.
 
-## 7. Canonical identity and assembly
+## 7. Protein MLM FASTA and JSONL
+
+Protein sequences can be downloaded from NCBI Protein by accession with `scripts/download_ncbi_proteins.py`, or included in an NCBI Datasets assembly package with `--include protein`. Keep the original FASTA and the downloader's manifest/checksum under the raw-data directory.
+
+Run `scripts/prepare_protein.py` to create separate `train.jsonl`, `validation.jsonl` and `test.jsonl` files. Each JSONL record contains `protein_id`, optional gene/protein annotations, source FASTA header, chunk coordinates, split, normalized `sequence` and SHA-256. Invalid symbols map to X, and chunks from a protein accession are kept in a single deterministic split.
+
+The protein tokenizer emits one token per amino acid. Its 26 symbols are the canonical 20 residues plus B/Z/J/X/U/O; sequences containing only invalid symbols should be reviewed before training even though preparation normalizes them.
+
+## 8. Canonical identity and assembly
 
 Maintain explicit identifiers:
 
@@ -102,7 +110,7 @@ Do not assume that symbols are unique or stable. Preserve synonyms separately.
 
 For genomic coordinates, store assembly (for example, GRCh38), chromosome/contig accession, coordinate convention (0-based half-open or 1-based closed), strand and annotation release. Do not mix GRCh37 and GRCh38 coordinates without an explicit liftover process and validation.
 
-## 8. Data quality
+## 9. Data quality
 
 - Deduplicate by stable accession and content checksum.
 - Keep source-specific raw data immutable.
@@ -112,6 +120,6 @@ For genomic coordinates, store assembly (for example, GRCh38), chromosome/contig
 - Keep train/validation/test splits grouped by source record or publication to reduce leakage.
 - Preserve retraction/correction status for literature when available.
 
-## 9. Privacy, access and licensing
+## 10. Privacy, access and licensing
 
 Use reference genomes and public datasets with appropriate reuse terms for the initial project. Do not download or process controlled-access human genomic data without authorization. A public portal does not imply every dataset is unrestricted. Do not place identifiable human genetic data in the training corpus.

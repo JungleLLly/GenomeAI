@@ -106,6 +106,12 @@ Train the independent RNA k-mer MLM baseline with `scripts/train_rna_mlm.py`. It
 
 The trainer uses AdamW, linear warmup followed by cosine decay, gradient clipping and periodic validation. Loss is accumulated weighted by the number of unmasked target tokens; non-finite updates and batches with no target tokens are skipped. Validation is performed at the configured interval and at the final step.
 
+## 6. V2 protein amino-acid MLM training
+
+Use `scripts/download_ncbi_proteins.py` to fetch NCBI Protein FASTA by accession, or download an assembly package with the existing NCBI Datasets wrapper using `--include protein`. `scripts/prepare_protein.py` normalizes protein symbols, preserves accessions and sequence checksums, and assigns entire accessions to train/validation/test before chunking. By default, 1,024-residue chunks do not overlap and short proteins are retained.
+
+Run `scripts/train_protein_mlm.py` to train the amino-acid character tokenizer + bidirectional Transformer encoder + MLM head. It uses the same AdamW, mixed-precision, warmup/cosine schedule, gradient clipping, periodic validation and latest/best checkpoint pattern as the RNA baseline. Checkpoints are isolated under `checkpoints/protein/`; do not mix protein checkpoints with DNA/RNA checkpoints.
+
 Output defaults to `checkpoints/dna/`:
 
 - `latest.pt`: resumable model, optimizer, scheduler, scaler (if enabled), RNG states, completed step, configs and best validation loss.
@@ -122,7 +128,7 @@ python scripts/train_dna_mlm.py `
 
 `--resume CHECKPOINT` loads a specific checkpoint. If resuming at the existing `max_steps` without increasing it, the trainer reports that the target has already been reached and exits without further updates. Preserve compatible model dimensions, tokenizer `k`/stride and data preprocessing between runs.
 
-## 5. Evaluation rules
+## 7. Evaluation rules
 
 - Do not use training documents for validation.
 - Group by PMID/publication to avoid abstract variants leaking across splits.
@@ -131,10 +137,10 @@ python scripts/train_dna_mlm.py `
 - Do not describe text fluency as biological correctness.
 - For gene/variant claims, retrieve primary database records and preserve evidence links.
 
-## 6. V2 and V3 gates
+## 8. V2 and V3 gates
 
 V2's initial MLM training path is implemented, but it is only a representation-learning baseline. Evaluate it on held-out genomic regions and defined downstream tasks before making claims about biological performance. V3 starts only when each modality has a validated data pipeline and baseline. Do not use a single aggregate score to hide weak modalities.
 
-## 7. Intended use
+## 9. Intended use
 
 Research and education only. No clinical diagnosis, treatment selection or individual genetic-risk prediction. Any future clinical application would require a separate regulatory, privacy, security and clinical-validation program.

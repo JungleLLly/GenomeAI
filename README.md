@@ -1,12 +1,12 @@
-# GenomeGPT — biomedical text and DNA MLM starter
+# GenomeGPT — biomedical text and sequence MLM starter
 
-This repository is a research/education starter with separate training paths: V1 biomedical-text GPT and V2 DNA/RNA k-mer masked-language-model baselines.
+This repository is a research/education starter with separate training paths: V1 biomedical-text GPT and V2 DNA/RNA/protein masked-language-model baselines.
 
 ## Scope
 
 - V1: BioTextGPT, a decoder-only Transformer for biomedical text.
 - NCBI acquisition: PubMed metadata/abstracts via NCBI E-utilities and reference assembly download via NCBI Datasets CLI.
-- V2: DNA and RNA k-mer Transformer encoders trained with masked language modeling from separate JSONL sequence files.
+- V2: DNA and RNA k-mer encoders plus a protein amino-acid Transformer encoder, trained with masked language modeling from separate JSONL files.
 - V3 is out of scope for this starter.
 
 This is not a clinical model and must not be used for diagnosis, treatment, or individual genetic-risk decisions.
@@ -228,7 +228,38 @@ python scripts/train_rna_mlm.py `
 
 Outputs follow the DNA training pattern under `checkpoints/rna/`: `latest.pt`, `best.pt`, and `training_log.jsonl`.
 
-## 9. Download a reference assembly
+## 9. Prepare protein sequences and train Protein MLM (V2)
+
+Download NCBI protein FASTA by accession list with E-utilities:
+
+```powershell
+python scripts/download_ncbi_proteins.py `
+  --accession NP_000537.3 `
+  --output data/raw/ncbi/protein/proteins.fasta
+```
+
+For a larger list, put one protein accession per line in a text file and pass `--accession-file`. The downloader writes a SHA-256 manifest alongside the FASTA. To download the annotated proteins associated with an assembly instead, use the NCBI Datasets route in the next section with `--include protein`.
+
+Convert FASTA to train/validation/test JSONL. Splits are assigned by protein accession before chunking, so fragments from the same protein cannot cross splits:
+
+```powershell
+python scripts/prepare_protein.py `
+  --input data/raw/ncbi/protein/proteins.fasta `
+  --output-dir data/processed/protein `
+  --chunk-size 1024
+```
+
+Train the character-level amino-acid MLM:
+
+```powershell
+python scripts/train_protein_mlm.py `
+  --device auto `
+  --precision auto
+```
+
+The tokenizer has 26 amino-acid symbols (20 canonical and B/Z/J/X/U/O) plus PAD, UNK, MASK, CLS and SEP IDs. MLM selects 15% of residue positions and applies the 80% MASK / 10% random residue / 10% unchanged corruption rule. Checkpoints and metrics are written to `checkpoints/protein/`.
+
+## 10. Download a reference assembly
 
 Install NCBI Datasets CLI following its official installation instructions:
 https://www.ncbi.nlm.nih.gov/datasets/docs/v2/
@@ -244,7 +275,7 @@ python scripts/download_reference_genome.py `
 The script invokes `datasets download genome accession ... --include genome,gff3,rna,protein`.
 The human reference assembly is public reference data, not an individual's genome. Verify assembly version and package contents before downstream analysis.
 
-## 9. Hardware notes for RTX 5060 Laptop GPU (8 GB)
+## 11. Hardware notes for RTX 5060 Laptop GPU (8 GB)
 
 - Start with micro-batch size 1 and gradient accumulation 8.
 - Start with context length 512.
