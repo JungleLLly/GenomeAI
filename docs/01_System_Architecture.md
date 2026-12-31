@@ -1,8 +1,8 @@
-# 01 — GenomeGPT System Architecture
+# 01 — GenomeAI System Architecture
 
 ## 1. Mission
 
-GenomeGPT is a staged research project for human biology and bioinformatics.
+GenomeAI is a staged research project for human biology and bioinformatics.
 The roadmap is:
 
 - V1: BioTextGPT — biomedical text language model.

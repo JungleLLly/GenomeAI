@@ -1,4 +1,4 @@
-# GenomeGPT — biomedical text and sequence MLM starter
+# GenomeAI — biomedical text and sequence MLM starter
 
 This repository is a research/education starter with separate training paths: V1 biomedical-text GPT and V2 DNA/RNA/protein masked-language-model baselines.
 
@@ -36,7 +36,7 @@ If `torch.cuda.is_available()` is false, resolve the PyTorch/CUDA installation b
 ## 2. Project layout
 
 ```text
-GenomeGPT/
+GenomeAI/
   configs/
     biotextgpt.yaml
   data/
