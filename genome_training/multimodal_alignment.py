@@ -299,33 +299,40 @@ class MultimodalAlignmentTrainer:
             self._mode(True)
             self.optimizer.zero_grad(set_to_none=True)
             loss_sum = pair_sum = 0
+            accumulated_batches = 0
             for index, raw in enumerate(train_loader):
                 start = (index // self.config.grad_accumulation_steps) * self.config.grad_accumulation_steps
-                window = min(self.config.grad_accumulation_steps, batches - start)
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
                 if loss is not None:
-                    self.scaler.scale(loss / window).backward()
+                    self.scaler.scale(loss).backward()
+                    accumulated_batches += 1
                     n = sum(p.source.pooled_embedding.shape[0] for p in encoded.groups.values())
                     loss_sum += float(loss.detach().float().item()) * n
                     pair_sum += n
                 boundary = ((index + 1) % self.config.grad_accumulation_steps == 0 or index + 1 == batches)
                 if not boundary:
                     continue
-                if loss is not None:
+                if accumulated_batches:
                     self.scaler.unscale_(self.optimizer)
+                    for parameter in self.parameters:
+                        if parameter.grad is not None:
+                            parameter.grad.div_(accumulated_batches)
                     torch.nn.utils.clip_grad_norm_(self.parameters, self.config.max_grad_norm)
                     self.scaler.step(self.optimizer)
                     self.scaler.update()
                     self.optimizer.zero_grad(set_to_none=True)
                     self.scheduler.step()
                     self.global_step += 1
+                    accumulated_batches = 0
                     if save_every_steps and self.global_step % save_every_steps == 0:
                         # Mid-epoch checkpoints deliberately resume at the next epoch.
                         self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1)
                     if max_steps is not None and self.global_step >= max_steps:
                         break
+            if pair_sum == 0:
+                raise ValueError("Training epoch has no groups containing at least two aligned pairs.")
             validation = self.evaluate(validation_loader)
             record = {
                 "epoch": epoch + 1, "global_step": self.global_step,
