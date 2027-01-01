@@ -120,7 +120,7 @@ class PubMedConflictUnicodeAuditTests(unittest.TestCase):
             output = root / "out.json"
             audit_conflicts(source, audit, output, suspicious_codepoints={0x7AC4})
             self.assertEqual(source.read_bytes(), before)
-            self.assertIn("\\u7ac4", output.read_text(encoding="utf-8").lower())
+            self.assertIn("\\\\u7ac4", output.read_text(encoding="utf-8").lower())
 
 
 if __name__ == "__main__":
