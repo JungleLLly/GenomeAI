@@ -236,24 +236,9 @@ def write_filtered_outputs(
 def verify_no_cross_split_duplicates(
     db: sqlite3.Connection, output_files: dict[str, Path]
 ) -> dict[str, Any]:
-    db.execute("DROP TABLE occurrences")
-    db.execute("DROP TABLE content_groups")
-    db.executescript("""
-        CREATE TABLE content_groups (
-            modality TEXT NOT NULL,
-            digest TEXT NOT NULL,
-            split_mask INTEGER NOT NULL,
-            occurrences INTEGER NOT NULL,
-            PRIMARY KEY (modality, digest)
-        );
-        CREATE TABLE occurrences (
-            modality TEXT NOT NULL,
-            digest TEXT NOT NULL,
-            split TEXT NOT NULL,
-            line_number INTEGER NOT NULL,
-            record_id TEXT NOT NULL
-        );
-    """)
+    db.execute("DELETE FROM occurrences")
+    db.execute("DELETE FROM content_groups")
+    db.commit()
     source_stats = create_index(db, output_files)
     duplicates = db.execute(
         "SELECT COUNT(*) FROM content_groups WHERE split_mask IN (3,5,6,7)"
