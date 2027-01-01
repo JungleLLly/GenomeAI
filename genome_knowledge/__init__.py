@@ -16,6 +16,9 @@ from .materialization import materialize_graph
 from .validation import GraphIntegrityReport, ValidationFinding, validate_graph_integrity
 from .snapshot import SnapshotExportResult, export_graph_snapshot, verify_graph_snapshot
 from .query import GraphTraversalResult, TraversalPath, query_entities, traverse_graph
+from .alignment import (
+    GraphAlignmentPair, ModalityEntityBinding, build_graph_alignment_pairs,
+)
 
 __all__ = [
     "BioEntity", "BioEntityType", "BioKnowledgeGraph", "BioRelation",
@@ -30,4 +33,5 @@ __all__ = [
     "GraphIntegrityReport", "ValidationFinding", "validate_graph_integrity",
     "SnapshotExportResult", "export_graph_snapshot", "verify_graph_snapshot",
     "GraphTraversalResult", "TraversalPath", "query_entities", "traverse_graph",
+    "GraphAlignmentPair", "ModalityEntityBinding", "build_graph_alignment_pairs",
 ]
