@@ -202,9 +202,25 @@ def audit_readiness(
     record_paths: dict[str, Path],
 ) -> dict[str, Any]:
     alignment, required_ids, alignment_issues = audit_alignment(alignment_path)
+    modality_coverage = {
+        modality: {
+            "referenced_records": len(required_ids[modality]),
+            "covered": bool(required_ids[modality]),
+        }
+        for modality in MODALITIES
+    }
+    missing_modalities = [
+        modality for modality in MODALITIES
+        if not modality_coverage[modality]["covered"]
+    ]
+    alignment["modality_coverage"] = modality_coverage
+    alignment["missing_modalities"] = missing_modalities
+
     records: dict[str, Any] = {}
     issues = list(alignment_issues)
     blockers: list[str] = []
+    if missing_modalities:
+        blockers.append("missing_modality_coverage")
 
     for modality in MODALITIES:
         path = record_paths[modality]
@@ -322,6 +338,7 @@ def main() -> int:
     )
     print(f"Readiness status: {report['status']}")
     print(f"Alignment examples: {report['alignment']['examples']}")
+    print(f"Missing modality coverage: {', '.join(report['alignment']['missing_modalities']) or 'none'}")
     for modality in MODALITIES:
         item = report["records"][modality]
         print(
