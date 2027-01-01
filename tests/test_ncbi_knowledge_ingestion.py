@@ -41,12 +41,12 @@ class NCBIIngestionTests(unittest.TestCase):
         graph, report = self.ingest()
         self.assertEqual(report.gene_rows, 2)
         self.assertEqual(report.mapping_rows, 3)
-        self.assertEqual(report.genes_added, 3)
+        self.assertEqual(report.genes_added, 2)
         self.assertEqual(report.transcripts_added, 2)
         self.assertEqual(report.proteins_added, 2)
         self.assertEqual(report.gene_transcript_edges_added, 2)
         self.assertEqual(report.transcript_protein_edges_added, 2)
-        self.assertEqual(len(graph.entities), 7)
+        self.assertEqual(len(graph.entities), 6)
         self.assertEqual(len(graph.relations), 4)
 
     def test_gene_identifiers_and_metadata_are_preserved(self):
