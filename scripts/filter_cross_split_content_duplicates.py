@@ -66,21 +66,21 @@ def record_digest(modality: str, row: dict[str, Any], path: Path, line: int) -> 
 
 def create_index(db: sqlite3.Connection, input_files: dict[str, Path]) -> dict[str, Any]:
     db.executescript("""
-        CREATE TABLE content_groups (
+        CREATE TABLE IF NOT EXISTS content_groups (
             modality TEXT NOT NULL,
             digest TEXT NOT NULL,
             split_mask INTEGER NOT NULL,
             occurrences INTEGER NOT NULL,
             PRIMARY KEY (modality, digest)
         );
-        CREATE TABLE occurrences (
+        CREATE TABLE IF NOT EXISTS occurrences (
             modality TEXT NOT NULL,
             digest TEXT NOT NULL,
             split TEXT NOT NULL,
             line_number INTEGER NOT NULL,
             record_id TEXT NOT NULL
         );
-        CREATE INDEX occurrence_group_idx
+        CREATE INDEX IF NOT EXISTS occurrence_group_idx
             ON occurrences(modality, digest, line_number);
     """)
     source_stats: dict[str, Any] = {}
