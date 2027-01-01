@@ -1,4 +1,6 @@
 import json
+import math
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +9,9 @@ from unittest.mock import patch
 import torch
 
 from genome_models.protein.config import ProteinConfig
+from genome_models.protein.model import ProteinTransformer
+from genome_training.checkpoint import CheckpointManager
+from genome_training.state import TrainingState
 from scripts import train_protein_mlm
 
 
@@ -103,6 +108,63 @@ class TestProteinTrainingSmoke(unittest.TestCase):
                 encoding="utf-8"
             ).splitlines()
             self.assertEqual(len(resumed_events), len(events))
+
+
+    def test_legacy_checkpoint_is_still_loadable(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config = ProteinConfig(
+                max_length=16,
+                d_model=16,
+                num_layers=1,
+                num_heads=4,
+                dim_feedforward=32,
+                dropout=0.0,
+            )
+            model = ProteinTransformer(config)
+            optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+            scheduler = torch.optim.lr_scheduler.LambdaLR(
+                optimizer, lr_lambda=lambda step: 1.0
+            )
+            scaler = torch.amp.GradScaler("cuda", enabled=False)
+            legacy_path = root / "legacy.pt"
+            torch.save(
+                {
+                    "model_type": "protein_amino_acid_mlm",
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
+                    "scaler_state_dict": scaler.state_dict(),
+                    "completed_step": 7,
+                    "best_validation_loss": 1.25,
+                    "python_rng_state": random.getstate(),
+                    "torch_rng_state": torch.get_rng_state(),
+                    "cuda_rng_state": None,
+                },
+                legacy_path,
+            )
+
+            restored_model = ProteinTransformer(config)
+            restored_optimizer = torch.optim.AdamW(
+                restored_model.parameters(), lr=1e-3
+            )
+            restored_scheduler = torch.optim.lr_scheduler.LambdaLR(
+                restored_optimizer, lr_lambda=lambda step: 1.0
+            )
+            restored_scaler = torch.amp.GradScaler("cuda", enabled=False)
+            manager = CheckpointManager(root / "new", modality="protein")
+            state, best_loss = train_protein_mlm.load_checkpoint(
+                legacy_path,
+                manager,
+                restored_model,
+                restored_optimizer,
+                restored_scheduler,
+                restored_scaler,
+                torch.device("cpu"),
+                config,
+            )
+            self.assertEqual(state.global_step, 7)
+            self.assertEqual(best_loss, 1.25)
 
 
 if __name__ == "__main__":
