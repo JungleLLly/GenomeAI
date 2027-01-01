@@ -135,7 +135,8 @@ def begin_entity(record: dict[str, Any], split: str, key: str,
         }, error
     return {
         "id": identifier, "split": split, "sequence": record["sequence"],
-        "end": record["end"], "rows": 1, "valid": True, "reason": None,
+        "start": record["start"], "end": record["end"],
+        "rows": 1, "valid": True, "reason": None,
         "metadata": (record.get("gene_id", ""), record.get("gene_name", "")),
     }, None
 
@@ -150,16 +151,31 @@ def append_window(current: dict[str, Any], record: dict[str, Any],
         return "gene metadata changes within entity"
 
     start, end, sequence = record["start"], record["end"], record["sequence"]
+    entity_start = current["start"]
+    if start < entity_start:
+        return "window starts before the first entity window"
     if start > current["end"]:
         return "gap between consecutive windows"
+
+    # Some RNA FASTA records produce a final window fully contained in the
+    # preceding stride window (e.g. 0-4096, 2048-6144, 4096-6144).
+    # Such a window is valid when every base agrees with the reconstructed
+    # sequence; it contributes no new sequence and must not invalidate entity.
+    if end <= current["end"]:
+        offset = start - entity_start
+        existing = current["sequence"][offset:offset + len(sequence)]
+        if existing != sequence:
+            return "fully-contained window conflicts with reconstructed sequence"
+        return None
+
     if start == current["end"]:
         current["sequence"] += sequence
         current["end"] = end
         return None
 
     overlap = current["end"] - start
-    if overlap <= 0 or overlap >= len(sequence):
-        return "invalid or fully-contained overlapping window"
+    if overlap <= 0:
+        return "invalid overlap"
     if current["sequence"][-overlap:] != sequence[:overlap]:
         return "overlapping window bases/residues do not match"
     current["sequence"] += sequence[overlap:]
