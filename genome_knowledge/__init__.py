@@ -1,4 +1,4 @@
-"""Evidence-first biological knowledge graph primitives."""
+"""Evidence-first biological knowledge graph and source adapters."""
 
 from .graph import (
     BioEntity,
@@ -9,6 +9,7 @@ from .graph import (
     EvidenceReference,
     ExternalIdentifier,
 )
+from .ncbi import NCBIIngestionReport, ingest_ncbi_gene_files
 
 __all__ = [
     "BioEntity",
@@ -18,4 +19,6 @@ __all__ = [
     "BioRelationType",
     "EvidenceReference",
     "ExternalIdentifier",
+    "NCBIIngestionReport",
+    "ingest_ncbi_gene_files",
 ]
