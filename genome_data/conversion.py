@@ -181,10 +181,15 @@ def _audit_records(
                 continue
             split_counts[split] += 1
             if isinstance(item, SequenceRecord):
-                digest = item.sequence_metadata.sha256 or item.content_sha256()
+                # Recompute from the actual payload; source-provided hashes are metadata,
+                # not an authority for leakage detection.
+                digest = item.content_sha256()
                 content_splits[(modality, digest)].add(split)
                 if modality in {"rna", "protein"}:
-                    parent_splits[(modality, item.entity.entity_id)].add(split)
+                    # Group chunks/transcripts/proteins by their explicit gene ID
+                    # when present; never derive it from names or sequence content.
+                    parent_id = item.entity.gene_id or item.entity.entity_id
+                    parent_splits[(modality, parent_id)].add(split)
                 if modality == "dna" and item.coordinates is not None:
                     name = item.coordinates.sequence_name or item.entity.entity_id
                     dna_intervals[name].append((
