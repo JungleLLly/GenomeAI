@@ -217,7 +217,9 @@ def load_checkpoint(
 ) -> tuple[TrainingState, float]:
     # The legacy format is detected explicitly so old user checkpoints remain
     # resumable. New checkpoints always go through the versioned manager.
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    # Unified checkpoints contain Python/NumPy RNG state. These are trusted
+    # local artifacts and must be inspected with the manager's trusted-load policy.
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
     if isinstance(checkpoint, dict) and checkpoint.get("format") == CHECKPOINT_FORMAT:
         state, metadata = manager.load(
             path,
