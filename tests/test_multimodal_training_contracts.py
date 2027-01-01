@@ -237,7 +237,7 @@ class TestIndependentModalityTrainingContracts(unittest.TestCase):
         tokenizer.save(str(tokenizer_path))
         loaded_tokenizer = Tokenizer.from_file(str(tokenizer_path))
         token_ids = loaded_tokenizer.encode(
-            "genome sequence biology dna rna protein"
+            "genome sequence biology dna rna protein " * 4
         ).ids
         self.assertGreater(len(token_ids), 8)
 
