@@ -64,8 +64,14 @@ release, retrieval time, and evidence code when present.
 
 ## PowerShell smoke usage
 
-There is no separate command-line wrapper in this phase. Use the Python API
-from a project script or interactive session after loading a graph snapshot:
+The CLI supports both entity filtering and graph traversal after loading a graph
+snapshot. For example:
+
+\`\`\`powershell
+python scripts/query_knowledge_graph.py --graph "data\\knowledge_graph\\materialized_human.json" query --entity-type gene --name-contains TP53
+
+python scripts/query_knowledge_graph.py --graph "data\\knowledge_graph\\materialized_human.json" traverse --start "gene:7157" --max-depth 3 --direction outgoing --relation-type gene_transcript --relation-type transcript_protein --max-results 100
+\`\`\`
 
 ```powershell
 python -c "from genome_knowledge import BioKnowledgeGraph, traverse_graph; from pathlib import Path; g=BioKnowledgeGraph.from_json(Path(r'data\knowledge_graph\materialized_human.json').read_text(encoding='utf-8')); print(traverse_graph(g, 'gene:7157', max_depth=2).to_dict())"
