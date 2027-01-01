@@ -66,6 +66,8 @@ class AlignmentPairDataset(Dataset):
         split: str = "train",
         max_lengths: int | Mapping[Modality | str, int] = 1024,
     ) -> None:
+        # Initialize before validation so __del__ is safe if construction fails.
+        self._handles: dict[str, Any] = {}
         self.alignment_jsonl = Path(alignment_jsonl)
         if not self.alignment_jsonl.is_file():
             raise FileNotFoundError(self.alignment_jsonl)
@@ -193,8 +195,6 @@ class AlignmentPairDataset(Dataset):
                 )
             self._record_offsets[modality] = offsets
 
-        self._handles: dict[str, Any] = {}
-
     def __len__(self) -> int:
         return len(self.samples)
 
@@ -213,9 +213,12 @@ class AlignmentPairDataset(Dataset):
         return state
 
     def close(self) -> None:
-        for handle in self._handles.values():
+        handles = getattr(self, "_handles", None)
+        if handles is None:
+            return
+        for handle in handles.values():
             handle.close()
-        self._handles.clear()
+        handles.clear()
 
     def __del__(self):
         self.close()
