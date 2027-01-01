@@ -64,8 +64,10 @@ def _metadata_differences(graph: BioKnowledgeGraph, entity_ids: tuple[str, ...])
     fields = ("preferred_name", "synonyms", "attributes")
     differences: list[str] = []
     for field in fields:
-        values = {repr(getattr(entity, field)) for entity in entities}
-        if len(values) > 1:
+        values = [getattr(entity, field) for entity in entities]
+        if field == "synonyms":
+            values = [tuple(sorted(set(value))) for value in values]
+        if any(value != values[0] for value in values[1:]):
             differences.append(field)
     return tuple(differences)
 
