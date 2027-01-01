@@ -137,7 +137,11 @@ class MultimodalContrastiveLoss(nn.Module):
             if source.shape[0] == 0:
                 raise ValueError(f"Group {group_key!r} cannot be empty.")
 
-            logits = (source @ target.transpose(0, 1)) / self.temperature.to(source.dtype)
+            # Keep similarity logits and cross-entropy in fp32 even when the
+            # encoder/projection forward pass uses bf16 or fp16 autocast.
+            source_fp32 = source.float()
+            target_fp32 = target.float()
+            logits = (source_fp32 @ target_fp32.transpose(0, 1)) / self.temperature.float()
             labels = torch.arange(source.shape[0], device=source.device)
             source_to_target = F.cross_entropy(logits, labels)
             target_to_source = F.cross_entropy(logits.transpose(0, 1), labels)
