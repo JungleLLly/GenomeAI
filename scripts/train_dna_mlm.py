@@ -367,6 +367,9 @@ def main() -> int:
         model.train()
         optimizer.zero_grad(set_to_none=True)
         epoch = state.epoch
+        # Reapply the saved epoch before constructing the iterator so the
+        # deterministic MLM masking policy uses the resumed epoch seed.
+        train_dataset.set_epoch(epoch)
         micro_batches = 0
         accumulated_loss = 0.0
         accumulated_targets = 0
