@@ -116,7 +116,7 @@ class CrossSplitTrainingFilterTests(unittest.TestCase):
         report = self.run_filter("rna", rows)
         self.assertEqual(report["summary"]["entities_kept"]["train"], 0)
         self.assertEqual(report["status"], "REVIEW")
-        self.assertIn("invalid or fully-contained overlapping window",
+        self.assertIn("fully-contained window conflicts with reconstructed sequence",
                       report["summary"]["entities_excluded_by_reason"])
 
     def test_protein_non_overlapping_windows_are_reconstructed(self) -> None:
