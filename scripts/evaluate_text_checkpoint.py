@@ -16,7 +16,6 @@ from typing import Iterator
 
 import torch
 import torch.nn.functional as F
-import yaml
 from tokenizers import Tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
