@@ -115,7 +115,11 @@ def _count_split_conflicts(graph: BioKnowledgeGraph, bindings: Iterable[Modality
         right = by_entity.get(relation.target_id, ())
         for source in left:
             for target in right:
-                if source.modality != target.modality and source.split != target.split:
+                # Same-modality combinations are not candidate pairs because
+                # build_graph_alignment_pairs excludes them by default.
+                if source.modality == target.modality:
+                    continue
+                if source.split != target.split:
                     conflicts += 1
     return conflicts
 
