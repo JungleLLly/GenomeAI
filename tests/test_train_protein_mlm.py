@@ -68,7 +68,7 @@ class TestProteinTrainingSmoke(unittest.TestCase):
             checkpoint = torch.load(
                 checkpoint_path,
                 map_location="cpu",
-                weights_only=True,
+                weights_only=False,
             )
             self.assertEqual(checkpoint["format"], "genomeai.training_checkpoint")
             self.assertEqual(checkpoint["modality"], "protein")
