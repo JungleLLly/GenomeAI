@@ -147,7 +147,7 @@ def ingest_ncbi_gene_files(
 
     seen_transcripts: set[str] = set()
     seen_proteins: set[str] = set()
-    seen_gene_transcript: set[str] = set()
+    seen_gene_transcript: set[tuple[str, str]] = set()
     seen_transcript_protein: set[str] = set()
 
     for row in _reader(gene2ensembl):
@@ -212,7 +212,22 @@ def ingest_ncbi_gene_files(
                 identifiers=tuple(transcript_identifiers),
             ))
             transcripts_added += 1
-        if transcript_id not in seen_gene_transcript:
+        else:
+            existing = graph.entities[transcript_id]
+            merged_ids = tuple(sorted(
+                set(existing.identifiers + tuple(transcript_identifiers)),
+                key=lambda item: (item.namespace, item.value),
+            ))
+            graph.entities[transcript_id] = BioEntity(
+                entity_id=existing.entity_id,
+                entity_type=existing.entity_type,
+                identifiers=merged_ids,
+                preferred_name=existing.preferred_name,
+                synonyms=existing.synonyms,
+                attributes=existing.attributes,
+            )
+        gene_transcript_key = (gene_entity_id, transcript_id)
+        if gene_transcript_key not in seen_gene_transcript:
             graph.add_relation(BioRelation(
                 relation_id=_stable_relation_id("gene_transcript", gene_entity_id, transcript_id),
                 relation_type=BioRelationType.GENE_TRANSCRIPT,
@@ -224,7 +239,7 @@ def ingest_ncbi_gene_files(
                     gene2ensembl_url, release, retrieved_at,
                 ),),
             ))
-            seen_gene_transcript.add(transcript_id)
+            seen_gene_transcript.add(gene_transcript_key)
             gene_transcript_edges_added += 1
 
         if (ensembl_protein and ensembl_protein != "-") or (ncbi_protein and ncbi_protein != "-"):
