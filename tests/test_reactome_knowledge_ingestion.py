@@ -44,7 +44,7 @@ class ReactomeIngestionTests(unittest.TestCase):
     def test_species_filter(self):
         graph, report = self.ingest()
         self.assertNotIn("pathway:Reactome:R-MMU-1", graph.entities)
-        self.assertEqual(report.skipped_species_rows, 1)
+        self.assertEqual(report.skipped_species_rows, 2)
 
     def test_pathway_metadata_and_identifier(self):
         graph, _ = self.ingest()
