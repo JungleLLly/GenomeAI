@@ -80,6 +80,45 @@ class CrossSplitTrainingFilterTests(unittest.TestCase):
         self.assertEqual(report["summary"]["entities_kept"]["train"], 1)
         self.assertEqual(report["summary"]["rows_written"], 4)
 
+    def test_rna_final_fully_contained_stride_window_is_accepted(self) -> None:
+        # Mirrors prepare_rna.py defaults for a 6144-nt transcript:
+        # [0,4096), [2048,6144), [4096,6144).
+        full = ("ACGU" * 1536)
+        entity = identifier_for("train", "rna-contained")
+        rows = {
+            "train": [
+                window("rna", entity, "train", full[0:4096], 0),
+                window("rna", entity, "train", full[2048:6144], 2048),
+                window("rna", entity, "train", full[4096:6144], 4096),
+            ],
+            "validation": [window("rna", identifier_for("validation", "va"), "validation", "GGGG")],
+            "test": [window("rna", identifier_for("test", "te"), "test", "UUUU")],
+        }
+        report = self.run_filter("rna", rows)
+        self.assertEqual(report["summary"]["entities_kept"]["train"], 1)
+        self.assertEqual(report["summary"]["rows_written"], 5)
+        self.assertEqual(report["status"], "PASS")
+
+    def test_conflicting_fully_contained_rna_window_excludes_entity(self) -> None:
+        first = "ACGU" * 1024
+        contained = list(first[2048:4096])
+        contained[10] = "A" if contained[10] != "A" else "C"
+        bad_window = "".join(contained)
+        entity = identifier_for("train", "rna-conflict")
+        rows = {
+            "train": [
+                window("rna", entity, "train", first, 0),
+                window("rna", entity, "train", bad_window, 2048),
+            ],
+            "validation": [window("rna", identifier_for("validation", "va"), "validation", "GGGG")],
+            "test": [window("rna", identifier_for("test", "te"), "test", "UUUU")],
+        }
+        report = self.run_filter("rna", rows)
+        self.assertEqual(report["summary"]["entities_kept"]["train"], 0)
+        self.assertEqual(report["status"], "REVIEW")
+        self.assertIn("invalid or fully-contained overlapping window",
+                      report["summary"]["entities_excluded_by_reason"])
+
     def test_protein_non_overlapping_windows_are_reconstructed(self) -> None:
         entity = identifier_for("train", "protein")
         rows = {
