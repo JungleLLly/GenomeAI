@@ -1,5 +1,10 @@
-"""GenomeAI multimodal encoder and fusion interfaces."""
+"""GenomeAI multimodal encoder, alignment, and fusion interfaces."""
 
+from genome_models.alignment import (
+    EncodedAlignmentBatch,
+    EncodedAlignmentPair,
+    MultimodalAlignmentEncoder,
+)
 from genome_models.fusion import CrossModalFusion, FusionOutput
 from genome_models.interfaces import (
     DNAEncoderAdapter,
@@ -15,9 +20,12 @@ from genome_models.interfaces import (
 __all__ = [
     "CrossModalFusion",
     "DNAEncoderAdapter",
+    "EncodedAlignmentBatch",
+    "EncodedAlignmentPair",
     "EncoderOutput",
     "FusionOutput",
     "Modality",
+    "MultimodalAlignmentEncoder",
     "MultimodalEncoder",
     "ProteinEncoderAdapter",
     "RNAEncoderAdapter",
