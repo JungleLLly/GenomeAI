@@ -70,9 +70,24 @@ class TestProteinTrainingSmoke(unittest.TestCase):
                 map_location="cpu",
                 weights_only=True,
             )
-            self.assertEqual(checkpoint["model_type"], "protein_amino_acid_mlm")
-            self.assertEqual(checkpoint["completed_step"], 1)
+            self.assertEqual(checkpoint["format"], "genomeai.training_checkpoint")
+            self.assertEqual(checkpoint["modality"], "protein")
+            self.assertEqual(checkpoint["global_step"], 1)
+            self.assertEqual(checkpoint["training_state"]["global_step"], 1)
+            self.assertEqual(
+                checkpoint["extra"]["legacy_model_type"],
+                "protein_amino_acid_mlm",
+            )
             self.assertTrue((output_dir / "training_log.jsonl").exists())
+            events = [
+                json.loads(line)
+                for line in (output_dir / "training_log.jsonl").read_text(
+                    encoding="utf-8"
+                ).splitlines()
+            ]
+            self.assertTrue(events)
+            self.assertTrue(all(event["modality"] == "protein" for event in events))
+            self.assertTrue(all("event" in event and "metrics" in event for event in events))
 
 
 if __name__ == "__main__":
