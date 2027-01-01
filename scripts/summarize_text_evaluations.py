@@ -17,6 +17,7 @@ REPORT_FILES = {
 COMPATIBILITY_FIELDS = (
     "checkpoint",
     "checkpoint_global_step",
+    "checkpoint_best_metric",
     "modality",
     "tokenizer_sha256",
     "device",
@@ -33,12 +34,12 @@ def _corpus_path(report: dict) -> str:
     return value
 
 
-def _dataset_from_report(report: dict, path: Path) -> str:
+def _dataset_from_report(report: dict) -> str:
     dataset = report.get("dataset")
     if dataset:
         return str(dataset)
     # Backward compatibility with schema v1 reports.
-    stem = Path(_corpus_path(report)).stem.lower()
+    stem = Path(_corpus_path(report).replace("\\\\", "/")).stem.lower()
     aliases = {"training": "train", "valid": "validation", "val": "validation", "testing": "test"}
     return aliases.get(stem, stem)
 
@@ -50,7 +51,7 @@ def _normalize_report(path: Path, expected_dataset: str) -> dict:
     if not isinstance(report, dict):
         raise ValueError(f"Report must contain a JSON object: {path}")
 
-    actual_dataset = _dataset_from_report(report, path)
+    actual_dataset = _dataset_from_report(report)
     if actual_dataset != expected_dataset:
         raise ValueError(
             f"{path.name} is expected to describe '{expected_dataset}', "
