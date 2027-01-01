@@ -60,6 +60,7 @@ A successful data-contract result is still labelled
 
 - JSONL syntax and alignment example IDs.
 - Train/validation/test split counts and required train + validation presence.
+- Explicit alignment coverage for all four modalities (DNA, RNA, Protein, Text); missing any modality blocks readiness and is listed in the report.
 - Cross-modal pair structure, relation metadata, and non-empty evidence.
 - Unique referenced record IDs, record availability, modality and schema.
 - Sequence alphabet and declared sequence length.
