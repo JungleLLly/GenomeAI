@@ -12,6 +12,7 @@ from .checkpoint import (
 from .logging import TrainingEventLogger
 from .state import TrainingState
 from .multimodal_alignment import AlignmentTrainingConfig, MultimodalAlignmentTrainer
+from .alignment_evaluation import AlignmentEvaluationConfig, AlignmentRetrievalEvaluator
 
 __all__ = [
     "CHECKPOINT_FORMAT",
@@ -20,6 +21,8 @@ __all__ = [
     "CheckpointManager",
     "AlignmentTrainingConfig",
     "MultimodalAlignmentTrainer",
+    "AlignmentEvaluationConfig",
+    "AlignmentRetrievalEvaluator",
     "TrainingEventLogger",
     "TrainingState",
     "capture_rng_state",
