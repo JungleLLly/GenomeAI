@@ -171,6 +171,12 @@ class AlignmentPairDataset(Dataset):
                         raise ValueError(
                             f"Duplicate record_id '{record_id}' in {path}."
                         )
+                    record_split = record.get("split")
+                    if record_split is not None and record_split != self.split:
+                        raise ValueError(
+                            f"Record '{record_id}' belongs to split '{record_split}', "
+                            f"but alignment dataset split is '{self.split}'."
+                        )
                     if modality != Modality.TEXT.value:
                         actual_modality = Modality(record.get("modality")).value
                         if actual_modality != modality:
