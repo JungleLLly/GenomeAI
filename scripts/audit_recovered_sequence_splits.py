@@ -83,7 +83,10 @@ def audit_file(
             "malformed_json": 0,
             "sequence_hash_mismatches": 0,
             "errors": [f"Missing input file: {path}"],
-            "error_samples": [],
+            "error_samples": [f"Missing input file: {path}"],
+            "error_count": 1,
+            "_entities": set(),
+            "_sequence_hashes": set(),
         }
 
     with path.open("r", encoding="utf-8") as handle:
