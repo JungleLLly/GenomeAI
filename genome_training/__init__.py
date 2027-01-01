@@ -11,12 +11,15 @@ from .checkpoint import (
 )
 from .logging import TrainingEventLogger
 from .state import TrainingState
+from .multimodal_alignment import AlignmentTrainingConfig, MultimodalAlignmentTrainer
 
 __all__ = [
     "CHECKPOINT_FORMAT",
     "CHECKPOINT_SCHEMA_VERSION",
     "CheckpointCompatibilityError",
     "CheckpointManager",
+    "AlignmentTrainingConfig",
+    "MultimodalAlignmentTrainer",
     "TrainingEventLogger",
     "TrainingState",
     "capture_rng_state",
