@@ -148,7 +148,7 @@ def ingest_ncbi_gene_files(
     seen_transcripts: set[str] = set()
     seen_proteins: set[str] = set()
     seen_gene_transcript: set[tuple[str, str]] = set()
-    seen_transcript_protein: set[str] = set()
+    seen_transcript_protein: set[tuple[str, str]] = set()
 
     for row in _reader(gene2ensembl):
         if row.get("tax_id") != tax_id:
