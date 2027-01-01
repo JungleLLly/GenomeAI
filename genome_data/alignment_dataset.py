@@ -3,11 +3,12 @@ from __future__ import annotations
 from collections import defaultdict
 from functools import partial
 import json
+import random
 from pathlib import Path
 from typing import Any, Mapping
 
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 
 from .schema import BioTextRecord, Modality, SequenceRecord
 
