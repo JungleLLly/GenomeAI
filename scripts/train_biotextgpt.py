@@ -14,6 +14,8 @@ from torch.utils.data import DataLoader
 from tokenizers import Tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
+# The repository has both a src-layout package and a root-level package.
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from genomegpt.model import BioTextGPT
