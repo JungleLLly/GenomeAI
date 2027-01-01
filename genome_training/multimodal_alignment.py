@@ -299,6 +299,10 @@ class MultimodalAlignmentTrainer:
         metrics_file = out_dir / "metrics.jsonl"
         history = []
         for epoch in range(self.start_epoch, epochs):
+            batch_sampler = getattr(train_loader, "batch_sampler", None)
+            set_epoch = getattr(batch_sampler, "set_epoch", None)
+            if callable(set_epoch):
+                set_epoch(epoch)
             self._mode(True)
             self.optimizer.zero_grad(set_to_none=True)
             loss_sum = pair_sum = 0
