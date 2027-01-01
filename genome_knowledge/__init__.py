@@ -11,6 +11,7 @@ from .reconciliation import (
     EntityMatchCandidate, IdentifierConflict, ReconciliationReport,
     reconcile_entities,
 )
+from .integration import IntegrationGroup, GraphIntegrationPlan, plan_graph_integration
 
 __all__ = [
     "BioEntity", "BioEntityType", "BioKnowledgeGraph", "BioRelation",
@@ -20,4 +21,5 @@ __all__ = [
     "ReactomeIngestionReport", "ingest_reactome_files",
     "EntityMatchCandidate", "IdentifierConflict", "ReconciliationReport",
     "reconcile_entities",
+    "IntegrationGroup", "GraphIntegrationPlan", "plan_graph_integration",
 ]
