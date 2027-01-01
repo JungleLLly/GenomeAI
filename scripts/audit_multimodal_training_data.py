@@ -55,13 +55,18 @@ def _length_summary(values: list[int]) -> dict[str, int | None]:
     }
 
 
+def _is_valid_split(value: Any) -> bool:
+    """Return whether a split value is a supported string label."""
+    return isinstance(value, str) and value in VALID_SPLITS
+
+
 def _validate_common(record: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     record_id = record.get("record_id")
     if not isinstance(record_id, str) or not record_id.strip():
         errors.append("invalid_record_id")
     split = record.get("split")
-    if split not in VALID_SPLITS:
+    if not _is_valid_split(split):
         errors.append(f"invalid_split:{split!r}")
     return errors
 
@@ -173,7 +178,7 @@ def audit_modality(path: Path, modality: str) -> dict[str, Any]:
                 seen_ids.add(record_id)
 
         split = record.get("split")
-        if split in VALID_SPLITS:
+        if _is_valid_split(split):
             result["split_counts"][split] += 1
         else:
             result["split_counts"]["missing_or_invalid"] += 1
@@ -192,7 +197,7 @@ def audit_modality(path: Path, modality: str) -> dict[str, Any]:
 
         if content is not None:
             digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-            content_splits[digest].add(split if split in VALID_SPLITS else "missing_or_invalid")
+            content_splits[digest].add(split if _is_valid_split(split) else "missing_or_invalid")
             if digest in content_first_seen:
                 result["duplicate_content_count"] += 1
             else:
