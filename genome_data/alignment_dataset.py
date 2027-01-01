@@ -337,8 +337,10 @@ class ModalityPairBatchSampler(Sampler):
 
     def __init__(self, dataset, *, batch_size, shuffle=True, seed=42,
                  singleton_policy="error"):
-        if batch_size < 2:
-            raise ValueError("batch_size must be at least 2.")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 2:
+            raise ValueError("batch_size must be an integer of at least 2.")
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError("seed must be an integer.")
         if singleton_policy not in ("error", "drop"):
             raise ValueError("singleton_policy must be 'error' or 'drop'.")
         self.batch_size = batch_size
