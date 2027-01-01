@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
 
 import torch
 from torch.nn import functional as F
@@ -131,7 +130,7 @@ class AlignmentRetrievalEvaluator:
         group_results = {}
         total_queries = 0
         metric_sums = {f"recall_at_{k}": 0.0 for k in self.config.ks}
-        metric_sums.update({"mrr": 0.0, "mean_rank": 0.0, "median_rank": 0.0,
+        metric_sums.update({"mrr": 0.0, "mean_rank": 0.0,
                             "mean_positive_similarity": 0.0})
 
         for key in sorted(grouped):
@@ -182,7 +181,7 @@ class AlignmentRetrievalEvaluator:
             total_queries += 2 * count
             for k in self.config.ks:
                 metric_sums[f"recall_at_{k}"] += result["recall"][str(k)] * 2 * count
-            for name in ("mrr", "mean_rank", "median_rank"):
+            for name in ("mrr", "mean_rank"):
                 metric_sums[name] += result[name] * 2 * count
             metric_sums["mean_positive_similarity"] += result["mean_positive_similarity"] * count
 
