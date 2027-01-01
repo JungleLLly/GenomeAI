@@ -66,7 +66,10 @@ def _normalize_report(path: Path, expected_dataset: str) -> dict:
     if not isinstance(tokens, int) or tokens < 2:
         raise ValueError(f"{path.name}: tokenized corpus token count must be an integer >= 2.")
     if targets != tokens - 1:
-        raise ValueError(f"{path.name}: expected every next-token target exactly once ({tokens - 1}).")
+        raise ValueError(
+            f"{path.name}: scored_next_token_targets must equal tokenized_corpus_tokens "
+            f"- 1 (every next-token target exactly once; expected {tokens - 1})."
+        )
     if not isinstance(blocks, int) or blocks < 1:
         raise ValueError(f"{path.name}: evaluation_blocks must be a positive integer.")
     if not isinstance(loss, (int, float)) or not math.isfinite(loss) or loss < 0:
