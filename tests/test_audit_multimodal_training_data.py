@@ -71,6 +71,27 @@ class TestMultimodalTrainingDataAudit(unittest.TestCase):
         self.assertEqual(result["duplicate_record_id_count"], 1)
         self.assertEqual(result["cross_split_content_duplicate_count"], 1)
 
+    def test_unhashable_and_non_string_split_values_are_reported(self) -> None:
+        invalid_splits = [
+            ["train"],
+            {"name": "train"},
+            None,
+            123,
+        ]
+        for index, split in enumerate(invalid_splits):
+            with self.subTest(split=split):
+                row = text_record(f"text:invalid-split:{index}", "sample text", "train")
+                row["split"] = split
+                path = self.write_jsonl(f"text-invalid-split-{index}.jsonl", [row])
+
+                result = audit_modality(path, "text")
+
+                self.assertEqual(result["rows"], 1)
+                self.assertEqual(result["valid_rows"], 0)
+                self.assertEqual(result["invalid_rows"], 1)
+                self.assertEqual(result["split_counts"]["missing_or_invalid"], 1)
+                self.assertIn("invalid_split", result["issues"][0])
+
     def test_invalid_json_line_is_counted_without_aborting(self) -> None:
         path = self.root / "text.jsonl"
         path.write_text(
