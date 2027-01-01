@@ -6,7 +6,7 @@ It never edits source JSONL files and does not rebuild Unified Dataset.
 ## Filtering policy
 
 - Reconstruct complete entities from coordinate-ordered windows before comparing hashes.
-- RNA overlapping windows are joined only when their overlapping sequence agrees.
+- RNA overlapping windows are joined only when their overlapping sequence agrees. Fully-contained trailing windows emitted by `prepare_rna.py` are accepted when they exactly match the already reconstructed sequence; conflicting contained windows invalidate the entity.
 - Protein non-overlapping windows are joined at exact coordinate boundaries.
 - A malformed window, invalid alphabet, split mismatch, stable-split mismatch, invalid coordinates,
   sequence-hash mismatch, inconsistent gene metadata, or window gap excludes the entire entity.
