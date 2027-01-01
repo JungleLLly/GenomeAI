@@ -45,7 +45,7 @@ for a given seed and epoch.
   indices remain inspectable through `sampler.singleton_groups`.
 - If every group is a singleton, construction fails even with drop enabled.
 - No records, positives, negatives, relations, or evidence are generated.
-  Original example order within each batch and all metadata are preserved.
+  Example-to-metadata associations and all evidence fields are preserved; shuffled order is controlled by seed and epoch.
 
 ## Compatibility
 
