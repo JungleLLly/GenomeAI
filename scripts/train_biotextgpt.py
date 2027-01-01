@@ -38,7 +38,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def save_training_checkpoint(
+def _save_unified_training_checkpoint(
     manager: CheckpointManager,
     path: Path,
     step: int,
@@ -70,7 +70,7 @@ def save_training_checkpoint(
     )
 
 
-def load_training_checkpoint(
+def _load_unified_training_checkpoint(
     path: Path,
     manager: CheckpointManager,
     model,
@@ -153,6 +153,82 @@ def load_training_checkpoint(
             f"Target max steps ({target_steps}) must be greater than the checkpoint step ({step})."
         )
     return step, schedule_total_steps, state
+
+
+def save_training_checkpoint(*args, **kwargs):
+    """Save a BioTextGPT checkpoint while preserving the pre-V3 helper API.
+
+    New callers pass CheckpointManager as the first positional argument and
+    TrainingState as the final argument. Legacy callers pass the original
+    (path, step, schedule_total_steps, ...) argument sequence.
+    """
+    if args and isinstance(args[0], CheckpointManager):
+        return _save_unified_training_checkpoint(*args, **kwargs)
+
+    if len(args) == 10 and not kwargs:
+        (
+            path, step, schedule_total_steps, model, optimizer, scaler,
+            model_config, tokenizer_path, tokenizer_sha256, config,
+        ) = args
+    else:
+        names = (
+            "path", "step", "schedule_total_steps", "model", "optimizer",
+            "scaler", "model_config", "tokenizer_path", "tokenizer_sha256", "config",
+        )
+        values = dict(zip(names, args))
+        values.update(kwargs)
+        missing = [name for name in names if name not in values]
+        if missing:
+            raise TypeError(f"Missing checkpoint arguments: {', '.join(missing)}")
+        (
+            path, step, schedule_total_steps, model, optimizer, scaler,
+            model_config, tokenizer_path, tokenizer_sha256, config,
+        ) = (values[name] for name in names)
+
+    path = Path(path)
+    manager = CheckpointManager(path.parent, modality="text")
+    state = TrainingState(modality="text", global_step=step)
+    return _save_unified_training_checkpoint(
+        manager, path, step, schedule_total_steps, model, optimizer, scaler,
+        model_config, Path(tokenizer_path), tokenizer_sha256, config, state,
+    )
+
+
+def load_training_checkpoint(*args, **kwargs):
+    """Load a checkpoint and retain the original two-value return contract."""
+    if len(args) >= 2 and isinstance(args[1], CheckpointManager):
+        return _load_unified_training_checkpoint(*args, **kwargs)
+
+    names = (
+        "path", "model", "optimizer", "scaler", "model_config",
+        "tokenizer_path", "tokenizer_sha256", "target_steps",
+    )
+    values = dict(zip(names, args))
+    values.update(kwargs)
+    missing = [name for name in names if name not in values]
+    if missing:
+        raise TypeError(f"Missing checkpoint arguments: {', '.join(missing)}")
+    path = Path(values["path"])
+    manager = CheckpointManager(path.parent, modality="text")
+    model = values["model"]
+    try:
+        device = next(model.parameters()).device
+    except StopIteration:
+        device = torch.device("cpu")
+    step, schedule_total_steps, _state = _load_unified_training_checkpoint(
+        path,
+        manager,
+        model,
+        values["optimizer"],
+        values["scaler"],
+        values["model_config"],
+        Path(values["tokenizer_path"]),
+        values["tokenizer_sha256"],
+        values["target_steps"],
+        device,
+    )
+    return step, schedule_total_steps
+
 
 def tokenize_corpus(tokenizer: Tokenizer, path: Path, batch_chars: int = 1_048_576) -> torch.Tensor:
     if batch_chars < 1:
