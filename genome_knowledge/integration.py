@@ -69,7 +69,8 @@ def _metadata_differences(graph: BioKnowledgeGraph, entity_ids: tuple[str, ...])
             values = [tuple(sorted(set(value))) for value in values]
         if any(value != values[0] for value in values[1:]):
             differences.append(field)
-    return tuple(differences)
+    # Keep the report independent of implementation field declaration order.
+    return tuple(sorted(differences))
 
 
 def plan_graph_integration(
