@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _write_result(result: Mapping[str, Any], output: Path | None) -> None:
     """Write stable, human-readable JSON to stdout or atomically to a file."""
-    payload = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\x5cn"
+    payload = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
     if output is None:
         print(payload, end="")
         return
@@ -51,7 +51,7 @@ def _write_result(result: Mapping[str, Any], output: Path | None) -> None:
         prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
     )
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\x5cn") as stream:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
