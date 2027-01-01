@@ -30,14 +30,14 @@ class AlignmentPairDatasetTests(unittest.TestCase):
             entity=EntityReference("gene", "gene:1"),
             sequence="ACGTACGT",
             sequence_metadata=SequenceMetadata(length=8),
-            split="train", provenance=Provenance(source="fixture"),
+            split=None, provenance=Provenance(source="fixture"),
         )
         protein = SequenceRecord(
             record_id="protein-1", modality=Modality.PROTEIN,
             entity=EntityReference("protein", "protein:1"),
             sequence="ACDEFG",
             sequence_metadata=SequenceMetadata(length=6),
-            split="train",
+            split=None,
         )
         text = BioTextRecord(
             record_id="text-1", text="tumor suppressor gene",
