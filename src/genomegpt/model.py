@@ -108,22 +108,25 @@ class BioTextGPT(nn.Module):
         elif isinstance(module, nn.Embedding):
             nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
-    def forward(self, input_ids: torch.Tensor, targets: torch.Tensor | None = None):
+    def encode(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Return causal contextual token representations before the LM head."""
+        if input_ids.ndim != 2:
+            raise ValueError("input_ids must have shape [batch, sequence_length].")
         batch, seq_len = input_ids.shape
         if seq_len > self.max_seq_len:
             raise ValueError(f"Sequence length {seq_len} exceeds max_seq_len={self.max_seq_len}")
-
         positions = torch.arange(seq_len, device=input_ids.device).unsqueeze(0)
         x = self.token_embedding(input_ids) + self.position_embedding(positions)
         x = self.embedding_dropout(x)
-
         for block in self.blocks:
             if self.gradient_checkpointing and self.training:
                 x = checkpoint(block, x, use_reentrant=False)
             else:
                 x = block(x)
+        return self.final_ln(x)
 
-        x = self.final_ln(x)
+    def forward(self, input_ids: torch.Tensor, targets: torch.Tensor | None = None):
+        x = self.encode(input_ids)
         logits = self.lm_head(x)
 
         loss = None
