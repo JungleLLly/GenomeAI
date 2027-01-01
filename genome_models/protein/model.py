@@ -98,6 +98,31 @@ class ProteinTransformer(nn.Module):
             nn.init.ones_(module.weight)
             nn.init.zeros_(module.bias)
 
+    def encode(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Return contextual residue representations without the MLM head."""
+        if input_ids.ndim != 2:
+            raise ValueError("input_ids must have shape [batch, sequence_length].")
+        if input_ids.shape[1] > self.config.max_length:
+            raise ValueError("Input sequence exceeds configured max_length.")
+        if input_ids.numel() and (
+            input_ids.min().item() < 0
+            or input_ids.max().item() >= self.config.vocab_size
+        ):
+            raise ValueError("input_ids contain token IDs outside vocabulary.")
+        if attention_mask is None:
+            attention_mask = input_ids.ne(self.config.pad_token_id)
+        if attention_mask.shape != input_ids.shape:
+            raise ValueError("attention_mask shape must match input_ids.")
+        attention_mask = attention_mask.bool()
+        if not attention_mask.any(dim=1).all():
+            raise ValueError("Every sequence must contain at least one active token.")
+        hidden_states = self.embeddings(input_ids)
+        return self.encoder(hidden_states, src_key_padding_mask=~attention_mask)
+
     def forward(
         self,
         input_ids: torch.Tensor,
@@ -136,11 +161,7 @@ class ProteinTransformer(nn.Module):
                 ):
                     raise ValueError("MLM labels contain invalid token IDs.")
 
-        hidden_states = self.embeddings(input_ids)
-        hidden_states = self.encoder(
-            hidden_states,
-            src_key_padding_mask=~attention_mask,
-        )
+        hidden_states = self.encode(input_ids, attention_mask)
         logits = self.mlm_head(hidden_states)
         loss = None
         if labels is not None:
