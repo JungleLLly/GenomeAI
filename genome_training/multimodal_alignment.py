@@ -304,7 +304,6 @@ class MultimodalAlignmentTrainer:
             loss_sum = pair_sum = 0
             accumulated_batches = 0
             for index, raw in enumerate(train_loader):
-                start = (index // self.config.grad_accumulation_steps) * self.config.grad_accumulation_steps
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
