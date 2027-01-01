@@ -125,7 +125,7 @@ def main() -> None:
         default="auto",
         help="Dataset label for the report; auto infers train/validation/test from the corpus filename.",
     )
-    parser.add_argument("--output", type=Path, default=ROOT / "reports" / "text_test_evaluation.json")
+    parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     args = parser.parse_args()
 
