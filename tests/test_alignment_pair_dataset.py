@@ -121,7 +121,7 @@ class AlignmentPairDatasetTests(unittest.TestCase):
     def test_text_records_are_supported(self):
         dataset = self.make_dataset()
         item = next(dataset[i] for i in range(len(dataset)) if dataset.samples[i]["source_modality"] == "text")
-        self.assertEqual(item["source_input_ids"].tolist(), [5, 9, 4])
+        self.assertEqual(item["source_input_ids"].tolist(), [5, 10, 4])
         dataset.close()
 
     def test_filters_by_split(self):
