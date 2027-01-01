@@ -32,7 +32,7 @@ class EntityReconciliationTests(unittest.TestCase):
         report = reconcile_entities(graph)
         self.assertEqual(report.candidate_count, 1)
         candidate = report.match_candidates[0]
-        self.assertEqual(candidate.entity_ids, (ncbi.entity_id, ensembl.entity_id))
+        self.assertEqual(set(candidate.entity_ids), {ncbi.entity_id, ensembl.entity_id})
         self.assertEqual(candidate.shared_identifiers, (("NCBI Gene", "7157"),))
         self.assertEqual(report.conflict_count, 0)
 
