@@ -1,11 +1,12 @@
-"""Evaluate a trained BioTextGPT checkpoint over the complete held-out test corpus.
+"""Evaluate a BioTextGPT checkpoint over a complete text corpus.
 
 Evaluation uses non-overlapping context windows of at most max_seq_len tokens.
-Every next-token target in the tokenized test stream is scored exactly once.
+Every next-token target in the tokenized stream is scored exactly once.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -15,7 +16,6 @@ from typing import Iterator
 
 import torch
 import torch.nn.functional as F
-import yaml
 from tokenizers import Tokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +25,20 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from check_text_checkpoint import load_text_checkpoint
 from train_biotextgpt import tokenize_corpus
+
+
+def resolve_dataset_name(dataset: str, corpus_path: Path) -> str:
+    """Resolve the report dataset label, inferring it from common split names."""
+    if dataset != "auto":
+        return dataset
+    stem = corpus_path.stem.lower()
+    if stem in {"train", "training"}:
+        return "train"
+    if stem in {"validation", "valid", "val"}:
+        return "validation"
+    if stem in {"test", "testing"}:
+        return "test"
+    return "custom"
 
 
 def iter_non_overlapping_blocks(
@@ -79,7 +93,7 @@ def evaluate_tokens(
             blocks += 1
 
     if total_targets == 0:
-        raise ValueError("Test corpus does not contain any next-token targets.")
+        raise ValueError("Corpus does not contain any next-token targets.")
 
     mean_loss = total_loss / total_targets
     return {
@@ -97,8 +111,21 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, default=ROOT / "checkpoints" / "best.pt")
     parser.add_argument("--config", type=Path, default=ROOT / "configs" / "biotextgpt.yaml")
     parser.add_argument("--tokenizer", type=Path, default=ROOT / "tokenizer" / "tokenizer.json")
-    parser.add_argument("--test-corpus", type=Path, default=ROOT / "data" / "processed" / "text_training" / "test.txt")
-    parser.add_argument("--output", type=Path, default=ROOT / "reports" / "text_test_evaluation.json")
+    parser.add_argument(
+        "--corpus",
+        "--test-corpus",
+        dest="corpus",
+        type=Path,
+        default=ROOT / "data" / "processed" / "text_training" / "test.txt",
+        help="Text corpus to evaluate (the --test-corpus alias is retained for compatibility).",
+    )
+    parser.add_argument(
+        "--dataset",
+        choices=("auto", "train", "validation", "test", "custom"),
+        default="auto",
+        help="Dataset label for the report; auto infers train/validation/test from the corpus filename.",
+    )
+    parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     args = parser.parse_args()
 
@@ -108,14 +135,14 @@ def main() -> None:
         device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise SystemExit("CUDA was requested but is not available.")
-    if not args.test_corpus.is_file():
-        raise FileNotFoundError(f"Test corpus not found: {args.test_corpus}")
+    if not args.corpus.is_file():
+        raise FileNotFoundError(f"Corpus not found: {args.corpus}")
 
-    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    dataset_name = resolve_dataset_name(args.dataset, args.corpus)
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
-    token_ids = tokenize_corpus(tokenizer, args.test_corpus)
+    token_ids = tokenize_corpus(tokenizer, args.corpus)
     if token_ids.numel() < 2:
-        raise ValueError("Test corpus must tokenize to at least two tokens.")
+        raise ValueError("Corpus must tokenize to at least two tokens.")
 
     model, state, metadata, _ = load_text_checkpoint(
         args.checkpoint, args.config, args.tokenizer, device
@@ -131,7 +158,9 @@ def main() -> None:
     )
 
     result = {
-        "evaluation": "text_test_set",
+        "schema_version": 2,
+        "evaluation": f"text_{dataset_name}_set",
+        "dataset": dataset_name,
         "checkpoint": str(args.checkpoint),
         "checkpoint_global_step": state.global_step,
         "checkpoint_best_metric": state.best_metric,
@@ -139,9 +168,9 @@ def main() -> None:
         "device": str(device),
         "gpu_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
         "precision": "bfloat16 autocast" if use_bf16 else "float32",
-        "test_corpus": str(args.test_corpus),
-        "tokenizer_sha256": __import__("hashlib").sha256(args.tokenizer.read_bytes()).hexdigest(),
-        "tokenized_test_tokens": int(token_ids.numel()),
+        "corpus": str(args.corpus),
+        "tokenizer_sha256": hashlib.sha256(args.tokenizer.read_bytes()).hexdigest(),
+        "tokenized_corpus_tokens": int(token_ids.numel()),
         "scored_next_token_targets": metrics["target_tokens"],
         "evaluation_blocks": metrics["evaluation_blocks"],
         "block_size": metrics["block_size"],
@@ -151,11 +180,12 @@ def main() -> None:
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("Test set evaluation: PASS")
+    output_path = args.output or (ROOT / "reports" / f"text_{dataset_name}_evaluation.json")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"{dataset_name.title()} set evaluation: PASS")
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    print("Report:", args.output)
+    print("Report:", output_path)
 
 
 if __name__ == "__main__":
