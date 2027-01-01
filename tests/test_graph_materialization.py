@@ -134,4 +134,5 @@ class GraphMaterializationTests(unittest.TestCase):
         self.assertEqual(audit["rejected_group_ids"], [self.group.group_id])
 
 
-if __ (unittest.main())
+if __name__ == "__main__":
+    unittest.main()
