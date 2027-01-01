@@ -279,7 +279,7 @@ The human reference assembly is public reference data, not an individual's genom
 
 - Start with micro-batch size 1 and gradient accumulation 8.
 - Start with context length 512.
-- The starter config is approximately 459M parameters with `d_model: 1920` and the default 100,000-token vocabulary. AdamW updates are offloaded to CPU to reduce VRAM use; this makes training slower and requires several GB of available system RAM.
+- The formal text baseline uses `d_model: 512`, 6 layers, 8 attention heads, context length 512, and tied input/output embeddings. The actual vocabulary size is taken from the supplied tokenizer at runtime. The previous 1,920-dimensional configuration is not the default training baseline. AdamW updates are offloaded to CPU to reduce VRAM use; this makes training slower and requires additional system RAM.
 - Mixed precision is selected automatically: BF16 if supported, otherwise FP16.
 - Gradient checkpointing is included.
 - Monitor actual peak VRAM. The 8 GB limit is not a guarantee that every batch/configuration will fit.
