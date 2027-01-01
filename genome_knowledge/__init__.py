@@ -10,6 +10,7 @@ from .graph import (
     ExternalIdentifier,
 )
 from .ncbi import NCBIIngestionReport, ingest_ncbi_gene_files
+from .ensembl import EnsemblIngestionReport, ingest_ensembl_biomart
 
 __all__ = [
     "BioEntity",
@@ -21,4 +22,6 @@ __all__ = [
     "ExternalIdentifier",
     "NCBIIngestionReport",
     "ingest_ncbi_gene_files",
+    "EnsemblIngestionReport",
+    "ingest_ensembl_biomart",
 ]
