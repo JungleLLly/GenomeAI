@@ -58,6 +58,7 @@ See `configs/biotextgpt.yaml`. They are starting values, not guaranteed optimal 
 - micro-batch: 1
 - accumulation: 8
 - context: 512
+- formal text baseline: `d_model=512`, 6 Transformer layers, 8 attention heads, dropout 0.1, tied token/output embeddings. `vocab_size` is set from the loaded tokenizer, not assumed from a hard-coded value.
 - precision: auto (BF16 if supported, else FP16)
 - AdamW steps temporarily move parameters, gradients, and optimizer state to CPU to fit the configured model on an 8 GB GPU; expect slower optimizer steps and substantial system RAM use.
 
