@@ -12,9 +12,7 @@ from typing import Any
 
 
 def _canonical_json(value: Any) -> str:
-    return json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def _sha256_text(value: str) -> str:
@@ -31,11 +29,16 @@ def _sha256_file(path: Path) -> str:
 
 def _temp_path(destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(
-        prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent)
-    )
+    fd, name = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=str(destination.parent))
     os.close(fd)
     return Path(name)
+
+
+def _doi_value(record: dict[str, Any]) -> str:
+    value = record.get("doi")
+    if value is None:
+        return ""
+    return str(value).strip().lower()
 
 
 def audit_and_deduplicate(
@@ -44,16 +47,19 @@ def audit_and_deduplicate(
     quarantine_path: Path,
     audit_path: Path,
     *,
+    metadata_path: Path | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     input_path = input_path.expanduser().resolve()
-    paths = [p.expanduser().resolve() for p in (output_path, quarantine_path, audit_path)]
-    output_path, quarantine_path, audit_path = paths
+    if metadata_path is None:
+        metadata_path = output_path.with_name(output_path.stem + ".metadata_variants.jsonl")
+    paths = [p.expanduser().resolve() for p in (output_path, quarantine_path, audit_path, metadata_path)]
+    output_path, quarantine_path, audit_path, metadata_path = paths
 
     if not input_path.is_file():
         raise FileNotFoundError(input_path)
-    if len({input_path, *paths}) != 4:
-        raise ValueError("Input, output, quarantine, and audit paths must be different")
+    if len({input_path, *paths}) != 5:
+        raise ValueError("Input, retained, quarantine, metadata, and audit paths must be different")
     if not overwrite and any(path.exists() for path in paths):
         raise FileExistsError("An output exists; choose new paths or pass --overwrite")
 
@@ -92,94 +98,155 @@ def audit_and_deduplicate(
 
     retained: list[dict[str, Any]] = []
     quarantined: list[dict[str, Any]] = []
-    conflicts: list[dict[str, Any]] = []
-    identical_duplicates = 0
+    metadata_variants: list[dict[str, Any]] = []
+    conflict_groups: list[dict[str, Any]] = []
+    metadata_groups: list[dict[str, Any]] = []
+    exact_duplicate_records_removed = 0
+    metadata_only_groups = 0
+    content_conflict_groups = 0
+    doi_conflict_groups = 0
 
     for pmid, entries in groups.items():
-        variants = {entry["_canonical"] for entry in entries}
-        if len(variants) == 1:
+        if len(entries) == 1:
             retained.append(entries[0])
-            identical_duplicates += len(entries) - 1
-        else:
-            conflicts.append({
+            continue
+
+        content_variants = {
+            (entry["record"].get("title"), entry["record"].get("abstract"))
+            for entry in entries
+        }
+        doi_values = sorted({value for value in (_doi_value(e["record"]) for e in entries) if value})
+
+        reason = None
+        if len(doi_values) > 1:
+            reason = "multiple_distinct_doi_values"
+            doi_conflict_groups += 1
+        elif len(content_variants) > 1:
+            reason = "same_pmid_has_different_title_or_abstract"
+            content_conflict_groups += 1
+
+        if reason:
+            conflict = {
                 "pmid": pmid,
                 "record_count": len(entries),
-                "source_lines": [entry["line"] for entry in entries],
-                "record_sha256": [entry["record_sha256"] for entry in entries],
-                "reason": "same PMID has non-identical source records; no version selected",
-            })
+                "source_lines": [e["line"] for e in entries],
+                "record_sha256": [e["record_sha256"] for e in entries],
+                "doi_values": doi_values,
+                "title_variants": len({e["record"].get("title") for e in entries}),
+                "abstract_variants": len({e["record"].get("abstract") for e in entries}),
+                "reason": reason,
+            }
+            conflict_groups.append(conflict)
             for entry in entries:
                 quarantined.append({
                     "pmid": pmid,
                     "source_line": entry["line"],
                     "record_sha256": entry["record_sha256"],
-                    "reason": "conflicting_duplicate_pmid",
+                    "reason": reason,
                     "record": entry["record"],
                 })
+            continue
+
+        # Same exact title/abstract and no DOI disagreement. Keep the first source
+        # occurrence as a deterministic conversion candidate, but preserve every
+        # metadata variant (including the candidate) in a separate audit JSONL.
+        first = entries[0]
+        retained.append(first)
+        unique_records = {entry["_canonical"] for entry in entries}
+        exact_duplicate_records_removed += len(entries) - len(unique_records)
+        if len(unique_records) > 1:
+            metadata_only_groups += 1
+            group = {
+                "pmid": pmid,
+                "record_count": len(entries),
+                "unique_record_variants": len(unique_records),
+                "source_lines": [e["line"] for e in entries],
+                "record_sha256": [e["record_sha256"] for e in entries],
+                "doi_values": doi_values,
+                "policy": "retain_first_source_occurrence_as_candidate; preserve_all_variants",
+            }
+            metadata_groups.append(group)
+            for index, entry in enumerate(entries):
+                metadata_variants.append({
+                    "pmid": pmid,
+                    "source_line": entry["line"],
+                    "record_sha256": entry["record_sha256"],
+                    "is_retained_candidate": index == 0,
+                    "record": entry["record"],
+                })
+        else:
+            exact_duplicate_records_removed += 0
 
     retained.extend(unkeyed)
     retained.sort(key=lambda entry: entry["line"])
     quarantined.sort(key=lambda entry: entry["source_line"])
+    metadata_variants.sort(key=lambda entry: entry["source_line"])
 
-    output_tmp = _temp_path(output_path)
-    quarantine_tmp = _temp_path(quarantine_path)
-    audit_tmp = _temp_path(audit_path)
+    destinations = [output_path, quarantine_path, metadata_path, audit_path]
+    temps = [_temp_path(path) for path in destinations]
+    output_tmp, quarantine_tmp, metadata_tmp, audit_tmp = temps
     try:
-        with output_tmp.open("w", encoding="utf-8", newline="\n") as handle:
-            for entry in retained:
-                handle.write(_canonical_json(entry["record"]) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-
-        with quarantine_tmp.open("w", encoding="utf-8", newline="\n") as handle:
-            for entry in quarantined:
-                handle.write(_canonical_json(entry) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        for temp_path, entries, record_key in (
+            (output_tmp, retained, "record"),
+            (quarantine_tmp, quarantined, None),
+            (metadata_tmp, metadata_variants, None),
+        ):
+            with temp_path.open("w", encoding="utf-8", newline="\n") as handle:
+                for entry in entries:
+                    value = entry[record_key] if record_key else entry
+                    handle.write(_canonical_json(value) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
 
         audit = {
             "tool": "audit_pubmed_duplicates",
-            "version": 1,
+            "version": 2,
             "source": str(input_path),
             "source_sha256": _sha256_file(input_path),
             "total_records": total_records,
             "retained_records": len(retained),
-            "identical_duplicate_records_removed": identical_duplicates,
-            "conflicting_pmid_groups": len(conflicts),
+            "exact_duplicate_records_removed": exact_duplicate_records_removed,
+            "metadata_only_duplicate_groups": metadata_only_groups,
+            "metadata_variant_records_preserved": len(metadata_variants),
+            "content_conflict_groups": content_conflict_groups,
+            "doi_conflict_groups": doi_conflict_groups,
             "quarantined_records": len(quarantined),
             "records_without_pmid_retained": len(unkeyed),
             "output": str(output_path),
             "quarantine": str(quarantine_path),
-            "conflicts": conflicts,
+            "metadata_variants": str(metadata_path),
+            "conflicts": conflict_groups,
+            "metadata_groups": metadata_groups,
             "policy": {
-                "identical_records": "retain first occurrence; count remaining identical copies",
-                "conflicting_pmid": "quarantine every occurrence; do not select a version",
-                "missing_pmid": "retain each record; do not infer an identifier",
+                "identity_key": "PMID",
+                "content_identity": "exact title and abstract strings",
+                "exact_duplicates": "retain first occurrence; count additional identical full-record copies",
+                "metadata_only": "retain first source occurrence as a deterministic candidate; preserve every full record variant in metadata JSONL",
+                "multiple_dois": "quarantine every record in the PMID group",
+                "different_title_or_abstract": "quarantine every record in the PMID group",
+                "missing_pmid": "retain each record independently; do not infer an identifier",
                 "source_mutated": False,
+                "first_occurrence_is_authoritative": False,
             },
         }
-        audit_tmp.write_text(
-            json.dumps(audit, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(output_tmp, output_path)
-        os.replace(quarantine_tmp, quarantine_path)
-        os.replace(audit_tmp, audit_path)
+        audit_tmp.write_text(json.dumps(audit, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        for temp_path, destination in zip(temps, destinations):
+            os.replace(temp_path, destination)
         return audit
     except Exception:
-        output_tmp.unlink(missing_ok=True)
-        quarantine_tmp.unlink(missing_ok=True)
-        audit_tmp.unlink(missing_ok=True)
+        for temp_path in temps:
+            temp_path.unlink(missing_ok=True)
         raise
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Audit duplicate PubMed PMIDs, deduplicate exact copies, and quarantine conflicts."
+        description="Classify duplicate PubMed PMIDs, preserve metadata variants, and quarantine content/DOI conflicts."
     )
     parser.add_argument("--input", type=Path, required=True, help="Normalized UTF-8 PubMed JSONL.")
-    parser.add_argument("--output", type=Path, required=True, help="Retained PubMed JSONL.")
-    parser.add_argument("--quarantine-output", type=Path, required=True, help="Conflicting records JSONL.")
+    parser.add_argument("--output", type=Path, required=True, help="Retained candidate PubMed JSONL.")
+    parser.add_argument("--quarantine-output", type=Path, required=True, help="Content/DOI conflict JSONL.")
+    parser.add_argument("--metadata-output", type=Path, help="All metadata variants for metadata-only PMID groups.")
     parser.add_argument("--audit-output", type=Path, required=True, help="Duplicate audit JSON.")
     parser.add_argument("--overwrite", action="store_true", help="Allow replacing existing outputs.")
     return parser
@@ -190,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report = audit_and_deduplicate(
             args.input, args.output, args.quarantine_output, args.audit_output,
-            overwrite=args.overwrite,
+            metadata_path=args.metadata_output, overwrite=args.overwrite,
         )
     except Exception as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
@@ -200,11 +267,15 @@ def main(argv: list[str] | None = None) -> int:
         "result": "PASS",
         "total_records": report["total_records"],
         "retained_records": report["retained_records"],
-        "identical_duplicate_records_removed": report["identical_duplicate_records_removed"],
-        "conflicting_pmid_groups": report["conflicting_pmid_groups"],
+        "exact_duplicate_records_removed": report["exact_duplicate_records_removed"],
+        "metadata_only_duplicate_groups": report["metadata_only_duplicate_groups"],
+        "metadata_variant_records_preserved": report["metadata_variant_records_preserved"],
+        "content_conflict_groups": report["content_conflict_groups"],
+        "doi_conflict_groups": report["doi_conflict_groups"],
         "quarantined_records": report["quarantined_records"],
         "output": report["output"],
         "quarantine": report["quarantine"],
+        "metadata_variants": report["metadata_variants"],
         "audit": str(args.audit_output.resolve()),
     }, ensure_ascii=False, indent=2))
     return 0
