@@ -76,12 +76,26 @@ def reconcile_entities(graph: BioKnowledgeGraph) -> ReconciliationReport:
             index[(identifier.namespace, identifier.value)].add(entity.entity_id)
             identifier_count += 1
 
+    def entity_order_key(entity_id: str) -> tuple[tuple[tuple[str, str], ...], str]:
+        """Order entities by their declared identifier sequence, then ID.
+
+        This keeps candidate orientation stable and independent of the
+        lexical spelling of internal entity IDs (for example, NCBI before
+        Ensembl when the source-native identifier is declared first).
+        """
+        entity = graph.entities[entity_id]
+        identifiers = tuple(
+            (identifier.namespace, identifier.value)
+            for identifier in entity.identifiers
+        )
+        return identifiers, entity_id
+
     pair_identifiers: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
     conflicts: list[IdentifierConflict] = []
     conflicted_entities: set[str] = set()
 
     for (namespace, value), entity_ids_set in sorted(index.items()):
-        entity_ids = tuple(sorted(entity_ids_set))
+        entity_ids = tuple(sorted(entity_ids_set, key=entity_order_key))
         if len(entity_ids) < 2:
             continue
         entity_types = tuple(sorted({graph.entities[eid].entity_type.value for eid in entity_ids}))
