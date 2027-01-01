@@ -15,6 +15,7 @@ from .integration import IntegrationGroup, GraphIntegrationPlan, plan_graph_inte
 from .materialization import materialize_graph
 from .validation import GraphIntegrityReport, ValidationFinding, validate_graph_integrity
 from .snapshot import SnapshotExportResult, export_graph_snapshot, verify_graph_snapshot
+from .query import GraphTraversalResult, TraversalPath, query_entities, traverse_graph
 
 __all__ = [
     "BioEntity", "BioEntityType", "BioKnowledgeGraph", "BioRelation",
@@ -28,4 +29,5 @@ __all__ = [
     "materialize_graph",
     "GraphIntegrityReport", "ValidationFinding", "validate_graph_integrity",
     "SnapshotExportResult", "export_graph_snapshot", "verify_graph_snapshot",
+    "GraphTraversalResult", "TraversalPath", "query_entities", "traverse_graph",
 ]
