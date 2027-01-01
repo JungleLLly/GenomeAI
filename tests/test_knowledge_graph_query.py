@@ -84,7 +84,7 @@ class KnowledgeGraphQueryTests(unittest.TestCase):
 
     def test_outgoing_traversal_returns_evidence_and_provenance(self):
         result = traverse_graph(self.graph, "gene:1", max_depth=3, direction="outgoing")
-        self.assertEqual(result.reached_entity_ids, ("pathway:1", "protein:1", "transcript:1"))
+        self.assertEqual(result.reached_entity_ids, ("disease:1", "pathway:1", "protein:1", "transcript:1"))
         serialized = result.to_dict()
         relation = next(item for path in serialized["paths"] for item in path["relations"] if item["relation_id"] == "r-t-p")
         self.assertEqual(relation["evidence"][0]["source_record_id"], "r-t-p")
