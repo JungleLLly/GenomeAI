@@ -45,7 +45,14 @@ def iter_records(path: Path) -> Iterator[tuple[int, str, dict[str, Any]]]:
 
 def record_digest(modality: str, row: dict[str, Any], path: Path, line: int) -> tuple[str, str, str]:
     row_modality = row.get("modality")
-    if row_modality != modality:
+    # BioTextRecord canonical JSON has no modality field; its modality is the
+    # input filename/key used by the converter. SequenceRecord does carry it.
+    if modality == "text":
+        if row_modality not in (None, "text"):
+            raise ValueError(
+                f"{path}:{line}: expected modality 'text', got {row_modality!r}"
+            )
+    elif row_modality != modality:
         raise ValueError(
             f"{path}:{line}: expected modality {modality!r}, got {row_modality!r}"
         )
