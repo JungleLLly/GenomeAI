@@ -180,11 +180,12 @@ def main() -> None:
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
     }
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    output_path = args.output or (ROOT / "reports" / f"text_{dataset_name}_evaluation.json")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"{dataset_name.title()} set evaluation: PASS")
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    print("Report:", args.output)
+    print("Report:", output_path)
 
 
 if __name__ == "__main__":
