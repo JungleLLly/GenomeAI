@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unittest
 
+import torch
+
 from genome_data.alignment_dataset import ModalityPairBatchSampler, create_alignment_dataloader
 
 
@@ -19,7 +21,7 @@ class FakeLoadableDataset(FakeDataset):
         return {
             "source_modality": item["source_modality"],
             "target_modality": item["target_modality"],
-            "source_input_ids": __import__("torch").tensor([index + 1, index + 2]),
+            "source_input_ids": torch.tensor([index + 1, index + 2]),
             "target_input_ids": __import__("torch").tensor([index + 2, index + 3]),
             "example_id": str(index),
             "source_record_id": "source-" + str(index),
