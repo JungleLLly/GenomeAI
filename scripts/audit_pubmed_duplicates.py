@@ -105,6 +105,8 @@ def audit_and_deduplicate(
     metadata_only_groups = 0
     content_conflict_groups = 0
     doi_conflict_groups = 0
+    same_title_different_abstract_groups = 0
+    different_title_groups = 0
 
     for pmid, entries in groups.items():
         if len(entries) == 1:
@@ -117,13 +119,25 @@ def audit_and_deduplicate(
         }
         doi_values = sorted({value for value in (_doi_value(e["record"]) for e in entries) if value})
 
-        reason = None
-        if len(doi_values) > 1:
-            reason = "multiple_distinct_doi_values"
+        has_doi_conflict = len(doi_values) > 1
+        has_content_conflict = len(content_variants) > 1
+        title_variant_count = len({e["record"].get("title") for e in entries})
+        abstract_variant_count = len({e["record"].get("abstract") for e in entries})
+        if has_doi_conflict:
             doi_conflict_groups += 1
-        elif len(content_variants) > 1:
-            reason = "same_pmid_has_different_title_or_abstract"
+        if has_content_conflict:
             content_conflict_groups += 1
+            if title_variant_count == 1:
+                same_title_different_abstract_groups += 1
+            else:
+                different_title_groups += 1
+        reason = None
+        if has_doi_conflict and has_content_conflict:
+            reason = "both_content_and_doi_conflict"
+        elif has_doi_conflict:
+            reason = "multiple_distinct_doi_values"
+        elif has_content_conflict:
+            reason = "same_pmid_has_different_title_or_abstract"
 
         if reason:
             conflict = {
@@ -132,8 +146,10 @@ def audit_and_deduplicate(
                 "source_lines": [e["line"] for e in entries],
                 "record_sha256": [e["record_sha256"] for e in entries],
                 "doi_values": doi_values,
-                "title_variants": len({e["record"].get("title") for e in entries}),
-                "abstract_variants": len({e["record"].get("abstract") for e in entries}),
+                "title_variants": title_variant_count,
+                "abstract_variants": abstract_variant_count,
+                "has_content_conflict": has_content_conflict,
+                "has_doi_conflict": has_doi_conflict,
                 "reason": reason,
             }
             conflict_groups.append(conflict)
@@ -209,6 +225,8 @@ def audit_and_deduplicate(
             "metadata_only_duplicate_groups": metadata_only_groups,
             "metadata_variant_records_preserved": len(metadata_variants),
             "content_conflict_groups": content_conflict_groups,
+            "same_title_different_abstract_groups": same_title_different_abstract_groups,
+            "different_title_groups": different_title_groups,
             "doi_conflict_groups": doi_conflict_groups,
             "quarantined_records": len(quarantined),
             "records_without_pmid_retained": len(unkeyed),
@@ -271,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
         "metadata_only_duplicate_groups": report["metadata_only_duplicate_groups"],
         "metadata_variant_records_preserved": report["metadata_variant_records_preserved"],
         "content_conflict_groups": report["content_conflict_groups"],
+        "same_title_different_abstract_groups": report["same_title_different_abstract_groups"],
+        "different_title_groups": report["different_title_groups"],
         "doi_conflict_groups": report["doi_conflict_groups"],
         "quarantined_records": report["quarantined_records"],
         "output": report["output"],
