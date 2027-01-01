@@ -19,29 +19,33 @@ modalities.
 The orchestrator:
 - loads only the requested train and validation splits from the evidence-backed
   alignment JSONL;
-- uses modality-pair-aware batches for training;
-- uses an ordinary, unshuffled validation loader;
+- uses modality-pair-aware batches for both training and validation, avoiding
+  singleton groups with no in-batch negatives;
+- shuffles training deterministically by seed and epoch; validation remains
+  ordered and deterministic;
 - constructs the shared projection/contrastive objective and trainer;
 - writes `run_config.json`, `metrics.jsonl`, and atomic `latest.pt` checkpoints;
 - supports resume through the trainer's existing epoch-boundary semantics.
 
-Test data is not loaded or used by this run function. Use the Phase 3.6.7
-full-split retrieval evaluator once model selection is complete.
+Validation pair groups containing only one example are rejected. Test data is
+not loaded or used by this run function. Use the Phase 3.6.7 full-split retrieval
+evaluator once model selection is complete.
 
 ## 8 GB VRAM starting point
 
 Defaults are deliberately conservative:
 - training batch size 2 per directed modality-pair group;
+- validation batch size 8 per directed modality-pair group;
 - gradient accumulation 8;
 - max sequence length 512 per modality (override from measured memory budget);
 - automatic precision (BF16 when CUDA supports it, otherwise FP16 on CUDA);
 - zero DataLoader workers for predictable Windows behavior.
 
 Gradient accumulation does not reduce the activation memory of an individual
-batch. If CUDA OOM occurs, reduce sequence lengths first, then per-step batch
-size cannot go below 2 for in-batch InfoNCE; consider freezing selected encoder
-layers in a separately validated experiment rather than silently changing
-trainability.
+batch. If CUDA OOM occurs, reduce sequence lengths first, then per-step
+training batch size cannot go below 2 for in-batch InfoNCE; consider freezing
+selected encoder layers in a separately validated experiment rather than
+silently changing trainability.
 
 The default config records requested settings, not measured GPU throughput.
 The caller must ensure configured `input_dims` match the actual encoder
