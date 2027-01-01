@@ -81,8 +81,8 @@ class AlignmentDatasetTests(unittest.TestCase):
     def test_rejects_record_reused_across_splits(self):
         pairs = build_graph_alignment_pairs(self.graph, [
             ModalityEntityBinding("dna-1", "dna", "gene:1", "train"),
-            ModalityEntityBinding("rna-1", "rna", "transcript:1", "train"),
-            ModalityEntityBinding("rna-2", "rna", "transcript:1", "validation"),
+            ModalityEntityBinding("rna-shared", "rna", "transcript:1", "train"),
+            ModalityEntityBinding("rna-shared", "rna", "transcript:1", "validation"),
             ModalityEntityBinding("protein-1", "protein", "protein:1", "validation"),
         ])
         with self.assertRaisesRegex(ValueError, "appears in multiple splits"):
