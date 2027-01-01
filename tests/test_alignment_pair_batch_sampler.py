@@ -2,12 +2,34 @@ from __future__ import annotations
 
 import unittest
 
-from genome_data.alignment_dataset import ModalityPairBatchSampler
+from genome_data.alignment_dataset import ModalityPairBatchSampler, create_alignment_dataloader
 
 
 class FakeDataset:
     def __init__(self, samples):
         self.samples = samples
+
+
+
+class FakeLoadableDataset(FakeDataset):
+    pad_token_ids = {"dna": 0, "protein": 0}
+
+    def __getitem__(self, index):
+        item = self.samples[index]
+        return {
+            "source_modality": item["source_modality"],
+            "target_modality": item["target_modality"],
+            "source_input_ids": __import__("torch").tensor([index + 1, index + 2]),
+            "target_input_ids": __import__("torch").tensor([index + 2, index + 3]),
+            "example_id": str(index),
+            "source_record_id": "source-" + str(index),
+            "target_record_id": "target-" + str(index),
+            "relation_id": "relation-" + str(index),
+            "relation_type": "fixture",
+            "evidence": [{"source": "fixture"}],
+            "qualifiers": {},
+            "split": "train",
+        }
 
 
 def sample(source, target):
@@ -75,6 +97,22 @@ class ModalityPairBatchSamplerTests(unittest.TestCase):
         self.assertNotEqual(list(first), list(ModalityPairBatchSampler(
             dataset, batch_size=3, seed=17
         )))
+
+
+    def test_pair_aware_dataloader_uses_homogeneous_batches(self):
+        dataset = FakeLoadableDataset(
+            [sample("dna", "protein") for _ in range(5)]
+            + [sample("text", "dna") for _ in range(4)]
+        )
+        loader = create_alignment_dataloader(
+            dataset, batch_size=2, shuffle=False,
+            group_by_modality_pair=True,
+        )
+        self.assertEqual(len(loader), 4)
+        for batch in loader:
+            self.assertEqual(len(batch["groups"]), 1)
+            group = next(iter(batch["groups"].values()))
+            self.assertGreaterEqual(group["source_input_ids"].shape[0], 2)
 
     def test_rejects_batch_size_below_two(self):
         with self.assertRaisesRegex(ValueError, "at least 2"):
