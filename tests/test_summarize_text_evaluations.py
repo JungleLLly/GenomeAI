@@ -29,7 +29,7 @@ class TextEvaluationSummaryTests(unittest.TestCase):
                 "perplexity": 81.45 + index,
             }
             if legacy:
-                report["test_corpus"] = f"data/{dataset}.txt"
+                report["test_corpus"] = f"data\\\\processed\\\\{dataset}.txt"
                 report["tokenized_test_tokens"] = 100
                 report["evaluation"] = "text_test_set"
             else:
