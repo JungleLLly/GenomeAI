@@ -408,25 +408,31 @@ def create_alignment_dataloader(
     num_workers: int = 0,
     pin_memory: bool = False,
     seed: int = 42,
+    group_by_modality_pair: bool = False,
+    singleton_policy: str = "error",
 ) -> DataLoader:
-    """Create a Windows-friendly DataLoader for tokenized alignment pairs."""
+    """Create a Windows-friendly alignment DataLoader.
+
+    Pair-aware mode makes each batch homogeneous by directed modality pair.
+    """
     if batch_size <= 0:
         raise ValueError("batch_size must be positive.")
     if num_workers < 0:
         raise ValueError("num_workers cannot be negative.")
     generator = torch.Generator()
     generator.manual_seed(seed)
-    collate = partial(
-        alignment_pair_collate,
-        pad_token_ids=dataset.pad_token_ids,
-    )
+    collate = partial(alignment_pair_collate, pad_token_ids=dataset.pad_token_ids)
+    if group_by_modality_pair:
+        sampler = ModalityPairBatchSampler(
+            dataset, batch_size=batch_size, shuffle=shuffle, seed=seed,
+            singleton_policy=singleton_policy,
+        )
+        return DataLoader(
+            dataset, batch_sampler=sampler, num_workers=num_workers,
+            pin_memory=pin_memory, collate_fn=collate, persistent_workers=False,
+        )
     return DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=shuffle,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-        collate_fn=collate,
-        generator=generator,
+        dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
+        pin_memory=pin_memory, collate_fn=collate, generator=generator,
         persistent_workers=False,
     )
