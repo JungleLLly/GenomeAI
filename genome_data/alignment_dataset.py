@@ -331,6 +331,75 @@ def alignment_pair_collate(
     return {"groups": groups, "group_keys": tuple(sorted(groups))}
 
 
+
+class ModalityPairBatchSampler(Sampler):
+    """Batch only one directed modality pair at a time for contrastive training."""
+
+    def __init__(self, dataset, *, batch_size, shuffle=True, seed=42,
+                 singleton_policy="error"):
+        if batch_size < 2:
+            raise ValueError("batch_size must be at least 2.")
+        if singleton_policy not in ("error", "drop"):
+            raise ValueError("singleton_policy must be 'error' or 'drop'.")
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.seed = seed
+        self.epoch = 0
+        grouped = defaultdict(list)
+        for index, sample in enumerate(dataset.samples):
+            key = sample["source_modality"] + "_to_" + sample["target_modality"]
+            grouped[key].append(index)
+        self.singleton_groups = {
+            key: tuple(values) for key, values in grouped.items() if len(values) == 1
+        }
+        if self.singleton_groups and singleton_policy == "error":
+            names = ", ".join(sorted(self.singleton_groups))
+            raise ValueError(
+                "Singleton modality groups cannot train InfoNCE: " + names
+                + ". Set singleton_policy='drop' to exclude them explicitly."
+            )
+        self.groups = {
+            key: values for key, values in grouped.items() if len(values) >= 2
+        }
+        if not self.groups:
+            raise ValueError("No modality-pair group has at least two examples.")
+
+    def set_epoch(self, epoch):
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise ValueError("epoch must be a non-negative integer.")
+        self.epoch = epoch
+
+    def _make_batches(self, indices):
+        values = list(indices)
+        if self.shuffle:
+            random.Random(self.seed + self.epoch).shuffle(values)
+        chunks = [
+            values[start:start + self.batch_size]
+            for start in range(0, len(values), self.batch_size)
+        ]
+        if len(chunks) > 1 and len(chunks[-1]) == 1:
+            chunks[-2].extend(chunks.pop())
+        return chunks
+
+    def __iter__(self):
+        batches = []
+        for key in sorted(self.groups):
+            batches.extend(self._make_batches(self.groups[key]))
+        if self.shuffle:
+            random.Random(self.seed + self.epoch + 1000003).shuffle(batches)
+        yield from batches
+
+    def __len__(self):
+        count = 0
+        for values in self.groups.values():
+            n_batches = (len(values) + self.batch_size - 1) // self.batch_size
+            if n_batches > 1 and len(values) % self.batch_size == 1:
+                n_batches -= 1
+            count += n_batches
+        return count
+
+
+
 def create_alignment_dataloader(
     dataset: AlignmentPairDataset,
     *,
