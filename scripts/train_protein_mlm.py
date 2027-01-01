@@ -179,7 +179,8 @@ def load_legacy_checkpoint(
     device: torch.device,
 ) -> tuple[TrainingState, float]:
     """Load checkpoints written by the pre-unification Protein MLM trainer."""
-    checkpoint = torch.load(path, map_location=device, weights_only=True)
+    # Legacy checkpoints contain Python RNG tuples and are trusted local files.
+    checkpoint = torch.load(path, map_location=device, weights_only=False)
     if checkpoint.get("model_type") != "protein_amino_acid_mlm":
         raise CheckpointCompatibilityError(
             f"Unsupported legacy protein checkpoint: {path}"
