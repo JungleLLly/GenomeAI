@@ -26,7 +26,7 @@ def main() -> int:
     rendered = json.dumps(report.to_dict(), indent=2, sort_keys=True, ensure_ascii=False)
     if args.report_output:
         args.report_output.parent.mkdir(parents=True, exist_ok=True)
-        args.report_output.write_text(rendered + "\\n", encoding="utf-8")
+        args.report_output.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
     return 0 if report.valid else 1
 
