@@ -10,10 +10,12 @@ from scripts.text_tokenization_preflight import build_preflight_report, count_co
 
 
 def make_tokenizer() -> Tokenizer:
-    tokenizer = Tokenizer(models.WordLevel(
-        {"[UNK]": 0, "alpha": 1, "beta": 2, "gamma": 3, "delta": 4},
-        unk_token="[UNK]",
-    ))
+    tokenizer = Tokenizer(
+        models.WordLevel(
+            {"[UNK]": 0, "alpha": 1, "beta": 2, "gamma": 3, "delta": 4},
+            unk_token="[UNK]",
+        )
+    )
     tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
     return tokenizer
 
@@ -55,9 +57,10 @@ class TextTokenizationPreflightTests(unittest.TestCase):
     def test_report_matches_sliding_window_dataset_length(self):
         train = self.write("train.txt", "alpha beta gamma delta")
         validation = self.write("validation.txt", "alpha beta gamma")
+        test = self.write("test.txt", "delta gamma")
         report = build_preflight_report(
             self.tokenizer,
-            {"train": train, "validation": validation},
+            {"train": train, "validation": validation, "test": test},
             block_size=2,
             batch_size=1,
         )
@@ -65,7 +68,13 @@ class TextTokenizationPreflightTests(unittest.TestCase):
         self.assertEqual(report["splits"]["train"]["blocks"], 2)
         self.assertEqual(report["splits"]["validation"]["tokens"], 3)
         self.assertEqual(report["splits"]["validation"]["blocks"], 1)
-        self.assertEqual(report["persistent_token_storage_bytes_lower_bound"], 56)
+        self.assertEqual(
+            report["trainer_retained_token_storage"]["bytes_lower_bound"], 56
+        )
+        self.assertEqual(
+            report["all_supplied_splits_token_storage"]["total_tokens"], 9
+        )
+        self.assertTrue(report["checks"]["test_path_is_distinct"])
         self.assertTrue(report["ready_for_trainer_data_loading"])
 
     def test_reports_not_ready_when_validation_has_no_full_block(self):
@@ -78,7 +87,18 @@ class TextTokenizationPreflightTests(unittest.TestCase):
         )
         self.assertTrue(report["checks"]["train_has_enough_blocks_for_batch_size"])
         self.assertFalse(report["checks"]["validation_has_at_least_one_block"])
+        self.assertIsNone(report["checks"]["test_path_is_distinct"])
         self.assertFalse(report["ready_for_trainer_data_loading"])
+
+    def test_rejects_same_file_for_train_and_test(self):
+        train = self.write("train.txt", "alpha beta gamma")
+        validation = self.write("validation.txt", "alpha beta")
+        with self.assertRaisesRegex(ValueError, "path collision"):
+            build_preflight_report(
+                self.tokenizer,
+                {"train": train, "validation": validation, "test": train},
+                block_size=2,
+            )
 
     def test_missing_corpus_fails(self):
         with self.assertRaises(FileNotFoundError):
