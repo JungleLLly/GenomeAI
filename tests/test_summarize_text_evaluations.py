@@ -78,7 +78,7 @@ class TextEvaluationSummaryTests(unittest.TestCase):
             report["scored_next_token_targets"] = 98
             path.write_text(json.dumps(report), encoding="utf-8")
 
-            with self.assertRaisesRegex(ValueError, "tokens - 1"):
+            with self.assertRaisesRegex(ValueError, "every next-token target exactly once"):
                 build_summary(root)
 
     def test_reads_legacy_v1_report_fields(self):
