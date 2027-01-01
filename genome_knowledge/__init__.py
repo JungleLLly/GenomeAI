@@ -7,6 +7,10 @@ from .graph import (
 from .ncbi import NCBIIngestionReport, ingest_ncbi_gene_files
 from .ensembl import EnsemblIngestionReport, ingest_ensembl_biomart
 from .reactome import ReactomeIngestionReport, ingest_reactome_files
+from .reconciliation import (
+    EntityMatchCandidate, IdentifierConflict, ReconciliationReport,
+    reconcile_entities,
+)
 
 __all__ = [
     "BioEntity", "BioEntityType", "BioKnowledgeGraph", "BioRelation",
@@ -14,4 +18,6 @@ __all__ = [
     "NCBIIngestionReport", "ingest_ncbi_gene_files",
     "EnsemblIngestionReport", "ingest_ensembl_biomart",
     "ReactomeIngestionReport", "ingest_reactome_files",
+    "EntityMatchCandidate", "IdentifierConflict", "ReconciliationReport",
+    "reconcile_entities",
 ]
