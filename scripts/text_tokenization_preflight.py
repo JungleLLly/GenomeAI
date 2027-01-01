@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count tokenizer output and estimate Text trainer corpus memory without storing token IDs."""
+"""Count Text corpus tokens and estimate the trainer's retained token memory."""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +20,7 @@ def count_corpus_tokens(
     *,
     batch_chars: int = DEFAULT_BATCH_CHARS,
 ) -> dict[str, int]:
-    """Count tokens using the same blank-line document boundaries as the trainer."""
+    """Count tokens using the same blank-line boundaries as train_biotextgpt.py."""
     if batch_chars < 1:
         raise ValueError("batch_chars must be positive")
     if not path.is_file():
@@ -86,49 +86,68 @@ def build_preflight_report(
         raise ValueError("block_size must be positive")
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
+    if "train" not in corpora or "validation" not in corpora:
+        raise ValueError("Both train and validation corpora are required")
+
+    resolved_paths = {name: Path(path).resolve() for name, path in corpora.items()}
+    path_owners: dict[Path, str] = {}
+    for name, path in resolved_paths.items():
+        if path in path_owners:
+            raise ValueError(
+                f"Corpus path collision: {name} and {path_owners[path]} both use {path}"
+            )
+        path_owners[path] = name
 
     splits: dict[str, Any] = {}
-    total_tokens = 0
     for split, path in corpora.items():
         stats = count_corpus_tokens(tokenizer, path, batch_chars=batch_chars)
         tokens = stats["tokens"]
-        # This exactly matches TokenBlockDataset.__len__ (sliding windows, stride 1).
-        blocks = max(0, tokens - block_size)
-        stats["blocks"] = blocks
+        stats["blocks"] = max(0, tokens - block_size)
         stats["token_storage_bytes"] = tokens * TORCH_LONG_BYTES
         stats["token_storage_mib"] = round(tokens * TORCH_LONG_BYTES / (1024 ** 2), 3)
         stats["path"] = str(path)
         splits[split] = stats
-        total_tokens += tokens
 
-    persistent_bytes = total_tokens * TORCH_LONG_BYTES
-    train_blocks = splits.get("train", {}).get("blocks", 0)
-    validation_blocks = splits.get("validation", {}).get("blocks", 0)
-    train_ready = train_blocks >= batch_size
-    validation_ready = validation_blocks >= 1
+    train_blocks = splits["train"]["blocks"]
+    validation_blocks = splits["validation"]["blocks"]
+    trainer_tokens = splits["train"]["tokens"] + splits["validation"]["tokens"]
+    trainer_bytes = trainer_tokens * TORCH_LONG_BYTES
+    all_split_tokens = sum(item["tokens"] for item in splits.values())
+    all_split_bytes = all_split_tokens * TORCH_LONG_BYTES
+    test_is_separate = "test" not in splits or (
+        resolved_paths["test"] not in {resolved_paths["train"], resolved_paths["validation"]}
+    )
 
     return {
         "tokenizer_vocab_size": tokenizer.get_vocab_size(),
         "block_size": block_size,
         "batch_size": batch_size,
-        "window_policy": "sliding stride-1 windows; blocks = max(0, tokens - block_size)",
+        "window_policy": "sliding stride-1; blocks = max(0, tokens - block_size)",
         "token_storage_dtype": "torch.long",
         "bytes_per_token": TORCH_LONG_BYTES,
-        "total_tokens": total_tokens,
-        "persistent_token_storage_bytes_lower_bound": persistent_bytes,
-        "persistent_token_storage_mib_lower_bound": round(persistent_bytes / (1024 ** 2), 3),
-        "persistent_token_storage_gib_lower_bound": round(persistent_bytes / (1024 ** 3), 3),
         "splits": splits,
-        "checks": {
-            "train_has_enough_blocks_for_batch_size": train_ready,
-            "validation_has_at_least_one_block": validation_ready,
-            "test_is_separate": "test" in splits and "test" not in ("train", "validation"),
+        "trainer_retained_token_storage": {
+            "included_splits": ["train", "validation"],
+            "total_tokens": trainer_tokens,
+            "bytes_lower_bound": trainer_bytes,
+            "mib_lower_bound": round(trainer_bytes / (1024 ** 2), 3),
+            "gib_lower_bound": round(trainer_bytes / (1024 ** 3), 3),
         },
-        "ready_for_trainer_data_loading": train_ready and validation_ready,
+        "all_supplied_splits_token_storage": {
+            "total_tokens": all_split_tokens,
+            "bytes": all_split_bytes,
+            "mib": round(all_split_bytes / (1024 ** 2), 3),
+        },
+        "checks": {
+            "train_has_enough_blocks_for_batch_size": train_blocks >= batch_size,
+            "validation_has_at_least_one_block": validation_blocks >= 1,
+            "test_path_is_distinct": test_is_separate if "test" in splits else None,
+        },
+        "ready_for_trainer_data_loading": train_blocks >= batch_size and validation_blocks >= 1,
         "memory_note": (
-            "Lower-bound estimate for retained torch.long token IDs only. It excludes Python/tokenizer "
-            "batch temporaries, model/optimizer memory, DataLoader overhead, and other processes. "
-            "The current trainer retains train and validation token tensors in memory."
+            "Trainer estimate includes only train and validation token IDs retained as torch.long. "
+            "It excludes tokenizer/Python temporaries, model and optimizer memory, DataLoader overhead, "
+            "and other processes. Test is counted for reporting only and is not loaded by the trainer."
         ),
     }
 
@@ -141,20 +160,21 @@ def main() -> int:
     parser.add_argument("--test", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=Path("configs/biotextgpt.yaml"))
     parser.add_argument("--batch-chars", type=int, default=DEFAULT_BATCH_CHARS)
-    parser.add_argument("--output", type=Path, default=None, help="Optional JSON report path.")
+    parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args()
 
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
-    block_size = int(config["model"]["max_seq_len"])
-    batch_size = int(config["training"]["batch_size"])
     tokenizer = Tokenizer.from_file(str(args.tokenizer))
     corpora = {"train": args.train, "validation": args.validation}
     if args.test is not None:
         corpora["test"] = args.test
 
     report = build_preflight_report(
-        tokenizer, corpora, block_size=block_size,
-        batch_size=batch_size, batch_chars=args.batch_chars,
+        tokenizer,
+        corpora,
+        block_size=int(config["model"]["max_seq_len"]),
+        batch_size=int(config["training"]["batch_size"]),
+        batch_chars=args.batch_chars,
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2)
     print(rendered)
