@@ -227,8 +227,11 @@ class MultimodalAlignmentTrainer:
         total_q = hit1 = hit5 = 0
         positive_sum = positive_n = 0
         for pair in encoded.groups.values():
-            a = F.normalize(self.objective.projections[pair.source.modality](pair.source.pooled_embedding).float(), dim=-1)
-            b = F.normalize(self.objective.projections[pair.target.modality](pair.target.pooled_embedding).float(), dim=-1)
+            with self._autocast():
+                source_projected = self.objective.projections[pair.source.modality](pair.source.pooled_embedding)
+                target_projected = self.objective.projections[pair.target.modality](pair.target.pooled_embedding)
+            a = F.normalize(source_projected.float(), dim=-1)
+            b = F.normalize(target_projected.float(), dim=-1)
             sim = a @ b.T
             n, k = sim.shape[0], min(5, sim.shape[0])
             labels = torch.arange(n, device=sim.device)
