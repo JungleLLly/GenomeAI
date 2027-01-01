@@ -8,7 +8,7 @@ from genome_training.alignment_evaluation import (
     AlignmentEvaluationConfig,
     AlignmentRetrievalEvaluator,
 )
-from tests.test_multimodal_alignment_training import batch, make_trainer
+from test_multimodal_alignment_training import batch, make_trainer
 
 
 def test_batch(ids, *, split="test", prefix="x"):
