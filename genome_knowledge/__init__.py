@@ -19,6 +19,9 @@ from .query import GraphTraversalResult, TraversalPath, query_entities, traverse
 from .alignment import (
     GraphAlignmentPair, ModalityEntityBinding, build_graph_alignment_pairs,
 )
+from .alignment_dataset import (
+    AlignmentDataset, AlignmentDatasetExample, build_alignment_dataset,
+)
 
 __all__ = [
     "BioEntity", "BioEntityType", "BioKnowledgeGraph", "BioRelation",
@@ -34,4 +37,5 @@ __all__ = [
     "SnapshotExportResult", "export_graph_snapshot", "verify_graph_snapshot",
     "GraphTraversalResult", "TraversalPath", "query_entities", "traverse_graph",
     "GraphAlignmentPair", "ModalityEntityBinding", "build_graph_alignment_pairs",
+    "AlignmentDataset", "AlignmentDatasetExample", "build_alignment_dataset",
 ]
