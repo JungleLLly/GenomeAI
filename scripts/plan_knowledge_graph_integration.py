@@ -84,7 +84,7 @@ def main() -> int:
     plan = plan_graph_integration(graph)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
-        json.dumps(plan.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\\n",
+        json.dumps(plan.to_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     print(json.dumps({
