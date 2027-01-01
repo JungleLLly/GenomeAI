@@ -1,5 +1,6 @@
-"""GenomeAI multimodal encoder interfaces."""
+"""GenomeAI multimodal encoder and fusion interfaces."""
 
+from genome_models.fusion import CrossModalFusion, FusionOutput
 from genome_models.interfaces import (
     DNAEncoderAdapter,
     EncoderOutput,
@@ -12,8 +13,10 @@ from genome_models.interfaces import (
 )
 
 __all__ = [
+    "CrossModalFusion",
     "DNAEncoderAdapter",
     "EncoderOutput",
+    "FusionOutput",
     "Modality",
     "MultimodalEncoder",
     "ProteinEncoderAdapter",
