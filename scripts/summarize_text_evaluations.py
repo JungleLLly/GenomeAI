@@ -39,7 +39,7 @@ def _dataset_from_report(report: dict) -> str:
     if dataset:
         return str(dataset)
     # Backward compatibility with schema v1 reports.
-    stem = Path(_corpus_path(report).replace("\\\\", "/")).stem.lower()
+    stem = Path(_corpus_path(report).replace("\\", "/")).stem.lower()
     aliases = {"training": "train", "valid": "validation", "val": "validation", "testing": "test"}
     return aliases.get(stem, stem)
 
