@@ -98,6 +98,8 @@ def reconcile_entities(graph: BioKnowledgeGraph) -> ReconciliationReport:
     candidates: list[EntityMatchCandidate] = []
     matched_entities: set[str] = set()
     for (left_id, right_id), identifiers in sorted(pair_identifiers.items()):
+        if left_id in conflicted_entities or right_id in conflicted_entities:
+            continue
         left = graph.entities[left_id]
         right = graph.entities[right_id]
         if left.entity_type != right.entity_type:
