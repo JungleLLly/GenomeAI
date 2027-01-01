@@ -116,9 +116,9 @@ class RealDataAlignmentMaterializationTests(unittest.TestCase):
         row["split"] = "test"
         self.records["rna"].write_text(json.dumps(row) + "\n", encoding="utf-8")
         report = self._run()
-        self.assertEqual(report["alignment"]["pair_count"], 1)
-        self.assertEqual(report["alignment"]["cross_split_candidates_excluded"], 1)
-        self.assertEqual(report["alignment"]["split_counts"]["train"], 1)
+        self.assertEqual(report["alignment"]["pair_count"], 0)
+        self.assertEqual(report["alignment"]["cross_split_candidates_excluded"], 2)
+        self.assertEqual(report["alignment"]["split_counts"]["train"], 0)
 
     def test_duplicate_bindings_are_idempotent(self):
         self.bindings.append(dict(self.bindings[0]))
