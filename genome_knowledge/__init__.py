@@ -13,6 +13,7 @@ from .reconciliation import (
 )
 from .integration import IntegrationGroup, GraphIntegrationPlan, plan_graph_integration
 from .materialization import materialize_graph
+from .validation import GraphIntegrityReport, ValidationFinding, validate_graph_integrity
 
 __all__ = [
     "BioEntity", "BioEntityType", "BioKnowledgeGraph", "BioRelation",
@@ -24,4 +25,5 @@ __all__ = [
     "reconcile_entities",
     "IntegrationGroup", "GraphIntegrationPlan", "plan_graph_integration",
     "materialize_graph",
+    "GraphIntegrityReport", "ValidationFinding", "validate_graph_integrity",
 ]
