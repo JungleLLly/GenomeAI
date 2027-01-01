@@ -299,35 +299,39 @@ class MultimodalAlignmentTrainer:
         metrics_file = out_dir / "metrics.jsonl"
         history = []
         for epoch in range(self.start_epoch, epochs):
+            batch_sampler = getattr(train_loader, "batch_sampler", None)
+            set_epoch = getattr(batch_sampler, "set_epoch", None)
+            if callable(set_epoch):
+                set_epoch(epoch)
             self._mode(True)
             self.optimizer.zero_grad(set_to_none=True)
             loss_sum = pair_sum = 0
-            accumulated_batches = 0
+            accumulated_pairs = 0
             for index, raw in enumerate(train_loader):
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
                 if loss is not None:
-                    self.scaler.scale(loss).backward()
-                    accumulated_batches += 1
                     n = sum(p.source.pooled_embedding.shape[0] for p in encoded.groups.values())
+                    self.scaler.scale(loss * n).backward()
+                    accumulated_pairs += n
                     loss_sum += float(loss.detach().float().item()) * n
                     pair_sum += n
                 boundary = ((index + 1) % self.config.grad_accumulation_steps == 0 or index + 1 == batches)
                 if not boundary:
                     continue
-                if accumulated_batches:
+                if accumulated_pairs:
                     self.scaler.unscale_(self.optimizer)
                     for parameter in self.parameters:
                         if parameter.grad is not None:
-                            parameter.grad.div_(accumulated_batches)
+                            parameter.grad.div_(accumulated_pairs)
                     torch.nn.utils.clip_grad_norm_(self.parameters, self.config.max_grad_norm)
                     self.scaler.step(self.optimizer)
                     self.scaler.update()
                     self.optimizer.zero_grad(set_to_none=True)
                     self.scheduler.step()
                     self.global_step += 1
-                    accumulated_batches = 0
+                    accumulated_pairs = 0
                     if save_every_steps and self.global_step % save_every_steps == 0:
                         # Mid-epoch checkpoints deliberately resume at the next epoch.
                         self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1)

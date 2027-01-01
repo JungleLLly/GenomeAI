@@ -3,11 +3,12 @@ from __future__ import annotations
 from collections import defaultdict
 from functools import partial
 import json
+import random
 from pathlib import Path
 from typing import Any, Mapping
 
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 
 from .schema import BioTextRecord, Modality, SequenceRecord
 
@@ -330,6 +331,77 @@ def alignment_pair_collate(
     return {"groups": groups, "group_keys": tuple(sorted(groups))}
 
 
+
+class ModalityPairBatchSampler(Sampler):
+    """Batch only one directed modality pair at a time for contrastive training."""
+
+    def __init__(self, dataset, *, batch_size, shuffle=True, seed=42,
+                 singleton_policy="error"):
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 2:
+            raise ValueError("batch_size must be an integer of at least 2.")
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise ValueError("seed must be an integer.")
+        if singleton_policy not in ("error", "drop"):
+            raise ValueError("singleton_policy must be 'error' or 'drop'.")
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.seed = seed
+        self.epoch = 0
+        grouped = defaultdict(list)
+        for index, sample in enumerate(dataset.samples):
+            key = sample["source_modality"] + "_to_" + sample["target_modality"]
+            grouped[key].append(index)
+        self.singleton_groups = {
+            key: tuple(values) for key, values in grouped.items() if len(values) == 1
+        }
+        if self.singleton_groups and singleton_policy == "error":
+            names = ", ".join(sorted(self.singleton_groups))
+            raise ValueError(
+                "Singleton modality groups cannot train InfoNCE: " + names
+                + ". Set singleton_policy='drop' to exclude them explicitly."
+            )
+        self.groups = {
+            key: values for key, values in grouped.items() if len(values) >= 2
+        }
+        if not self.groups:
+            raise ValueError("No modality-pair group has at least two examples.")
+
+    def set_epoch(self, epoch):
+        if isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0:
+            raise ValueError("epoch must be a non-negative integer.")
+        self.epoch = epoch
+
+    def _make_batches(self, indices):
+        values = list(indices)
+        if self.shuffle:
+            random.Random(self.seed + self.epoch).shuffle(values)
+        chunks = [
+            values[start:start + self.batch_size]
+            for start in range(0, len(values), self.batch_size)
+        ]
+        if len(chunks) > 1 and len(chunks[-1]) == 1:
+            chunks[-2].extend(chunks.pop())
+        return chunks
+
+    def __iter__(self):
+        batches = []
+        for key in sorted(self.groups):
+            batches.extend(self._make_batches(self.groups[key]))
+        if self.shuffle:
+            random.Random(self.seed + self.epoch + 1000003).shuffle(batches)
+        yield from batches
+
+    def __len__(self):
+        count = 0
+        for values in self.groups.values():
+            n_batches = (len(values) + self.batch_size - 1) // self.batch_size
+            if n_batches > 1 and len(values) % self.batch_size == 1:
+                n_batches -= 1
+            count += n_batches
+        return count
+
+
+
 def create_alignment_dataloader(
     dataset: AlignmentPairDataset,
     *,
@@ -338,25 +410,35 @@ def create_alignment_dataloader(
     num_workers: int = 0,
     pin_memory: bool = False,
     seed: int = 42,
+    group_by_modality_pair: bool = False,
+    singleton_policy: str = "error",
 ) -> DataLoader:
-    """Create a Windows-friendly DataLoader for tokenized alignment pairs."""
-    if batch_size <= 0:
-        raise ValueError("batch_size must be positive.")
+    """Create a Windows-friendly alignment DataLoader.
+
+    Pair-aware mode makes each batch homogeneous by directed modality pair.
+    """
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+        raise ValueError("batch_size must be a positive integer.")
+    if group_by_modality_pair and batch_size < 2:
+        raise ValueError("pair-aware contrastive batch_size must be at least 2.")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError("seed must be an integer.")
     if num_workers < 0:
         raise ValueError("num_workers cannot be negative.")
     generator = torch.Generator()
     generator.manual_seed(seed)
-    collate = partial(
-        alignment_pair_collate,
-        pad_token_ids=dataset.pad_token_ids,
-    )
+    collate = partial(alignment_pair_collate, pad_token_ids=dataset.pad_token_ids)
+    if group_by_modality_pair:
+        sampler = ModalityPairBatchSampler(
+            dataset, batch_size=batch_size, shuffle=shuffle, seed=seed,
+            singleton_policy=singleton_policy,
+        )
+        return DataLoader(
+            dataset, batch_sampler=sampler, num_workers=num_workers,
+            pin_memory=pin_memory, collate_fn=collate, persistent_workers=False,
+        )
     return DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=shuffle,
-        num_workers=num_workers,
-        pin_memory=pin_memory,
-        collate_fn=collate,
-        generator=generator,
+        dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
+        pin_memory=pin_memory, collate_fn=collate, generator=generator,
         persistent_workers=False,
     )
