@@ -21,6 +21,13 @@ from genome_models.protein.dataset import (
     create_protein_dataloader,
 )
 from genome_models.protein.model import ProteinTransformer
+from genome_training.checkpoint import (
+    CHECKPOINT_FORMAT,
+    CheckpointCompatibilityError,
+    CheckpointManager,
+)
+from genome_training.logging import TrainingEventLogger
+from genome_training.state import TrainingState
 
 
 def parse_args() -> argparse.Namespace:
@@ -98,11 +105,6 @@ def resolve_warmup_steps(
     return min(max_steps - 1, int(max_steps * ratio))
 
 
-def append_jsonl(path: Path, payload: dict[str, Any]) -> None:
-    with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n")
-
-
 def evaluate(
     model: ProteinTransformer,
     loader,
@@ -145,6 +147,7 @@ def evaluate(
 
 
 def save_checkpoint(
+    manager: CheckpointManager,
     path: Path,
     model: ProteinTransformer,
     optimizer: torch.optim.Optimizer,
@@ -152,44 +155,36 @@ def save_checkpoint(
     scaler,
     model_config: ProteinConfig,
     training_config: ProteinTrainingConfig,
-    step: int,
-    best_loss: float,
+    state: TrainingState,
 ) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(
-        {
-            "model_type": "protein_amino_acid_mlm",
-            "model_state_dict": model.state_dict(),
-            "optimizer_state_dict": optimizer.state_dict(),
-            "scheduler_state_dict": scheduler.state_dict(),
-            "scaler_state_dict": scaler.state_dict(),
-            "model_config": model_config.to_dict(),
-            "training_config": training_config.to_dict(),
-            "completed_step": step,
-            "best_validation_loss": best_loss,
-            "python_rng_state": random.getstate(),
-            "torch_rng_state": torch.get_rng_state(),
-            "cuda_rng_state": (
-                torch.cuda.get_rng_state_all()
-                if torch.cuda.is_available()
-                else None
-            ),
-        },
-        path,
+    manager.save(
+        model=model,
+        state=state,
+        model_config=model_config.to_dict(),
+        training_config=training_config.to_dict(),
+        optimizer=optimizer,
+        scheduler=scheduler,
+        scaler=scaler,
+        extra={"legacy_model_type": "protein_amino_acid_mlm"},
+        path=path,
     )
 
 
-def load_checkpoint(
+def load_legacy_checkpoint(
     path: Path,
     model: ProteinTransformer,
     optimizer: torch.optim.Optimizer,
     scheduler,
     scaler,
     device: torch.device,
-) -> tuple[int, float]:
-    checkpoint = torch.load(path, map_location=device, weights_only=True)
+) -> tuple[TrainingState, float]:
+    """Load checkpoints written by the pre-unification Protein MLM trainer."""
+    # Legacy checkpoints contain Python RNG tuples and are trusted local files.
+    checkpoint = torch.load(path, map_location=device, weights_only=False)
     if checkpoint.get("model_type") != "protein_amino_acid_mlm":
-        raise ValueError(f"Not a protein MLM checkpoint: {path}")
+        raise CheckpointCompatibilityError(
+            f"Unsupported legacy protein checkpoint: {path}"
+        )
     model.load_state_dict(checkpoint["model_state_dict"])
     optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
     scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
@@ -201,10 +196,57 @@ def load_checkpoint(
         torch.set_rng_state(checkpoint["torch_rng_state"].cpu())
     if torch.cuda.is_available() and checkpoint.get("cuda_rng_state") is not None:
         torch.cuda.set_rng_state_all(checkpoint["cuda_rng_state"])
-    return (
-        int(checkpoint.get("completed_step", 0)),
-        float(checkpoint.get("best_validation_loss", float("inf"))),
+    step = int(checkpoint.get("completed_step", 0))
+    best_loss = float(checkpoint.get("best_validation_loss", float("inf")))
+    state = TrainingState(
+        modality="protein",
+        global_step=step,
+        best_metric=best_loss if math.isfinite(best_loss) else None,
     )
+    return state, best_loss
+
+
+def load_checkpoint(
+    path: Path,
+    manager: CheckpointManager,
+    model: ProteinTransformer,
+    optimizer: torch.optim.Optimizer,
+    scheduler,
+    scaler,
+    device: torch.device,
+    model_config: ProteinConfig,
+) -> tuple[TrainingState, float]:
+    # The legacy format is detected explicitly so old user checkpoints remain
+    # resumable. New checkpoints always go through the versioned manager.
+    # Unified checkpoints contain Python/NumPy RNG state. These are trusted
+    # local artifacts and must be inspected with the manager's trusted-load policy.
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    if isinstance(checkpoint, dict) and checkpoint.get("format") == CHECKPOINT_FORMAT:
+        state, metadata = manager.load(
+            path,
+            model=model,
+            device=device,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            scaler=scaler,
+            expected_model_config=model_config.to_dict(),
+        )
+        best_loss = (
+            float(state.best_metric)
+            if state.best_metric is not None
+            else float("inf")
+        )
+        return state, best_loss
+
+    state, best_loss = load_legacy_checkpoint(
+        path,
+        model,
+        optimizer,
+        scheduler,
+        scaler,
+        device,
+    )
+    return state, best_loss
 
 
 def main() -> int:
@@ -308,25 +350,36 @@ def main() -> int:
 
     output_dir = Path(training_config.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    latest_path = output_dir / "latest.pt"
-    best_path = output_dir / "best.pt"
+    manager = CheckpointManager(output_dir, modality="protein")
+    latest_path = manager.latest_path
+    best_path = manager.best_path
     log_path = output_dir / "training_log.jsonl"
     global_step = 0
     best_loss = float("inf")
+    state = TrainingState(modality="protein")
 
     if args.resume:
         resume_path = latest_path if args.resume == "auto" else Path(args.resume)
         if not resume_path.exists():
             raise FileNotFoundError(resume_path)
-        global_step, best_loss = load_checkpoint(
+        state, best_loss = load_checkpoint(
             resume_path,
+            manager,
             model,
             optimizer,
             scheduler,
             scaler,
             device,
+            model_config,
         )
+        global_step = state.global_step
         print(f"Resumed protein training at step {global_step} from {resume_path}")
+
+    event_logger = TrainingEventLogger(
+        log_path,
+        modality="protein",
+        resume=bool(args.resume),
+    )
 
     print(
         f"Protein MLM | Device: {device} | Precision: "
@@ -336,7 +389,7 @@ def main() -> int:
     )
     model.train()
     optimizer.zero_grad(set_to_none=True)
-    epoch = 0
+    epoch = state.epoch
     micro_batches = 0
     accumulated_loss = 0.0
     accumulated_targets = 0
@@ -387,29 +440,39 @@ def main() -> int:
                 optimizer.zero_grad(set_to_none=True)
                 micro_batches = 0
                 if not did_update:
+                    state.skipped_updates += 1
                     accumulated_loss = 0.0
                     accumulated_targets = 0
+                    event_logger.log(
+                        "optimizer_update_skipped",
+                        step=global_step,
+                        metrics={"skipped_updates": state.skipped_updates},
+                    )
                     continue
 
                 scheduler.step()
                 global_step += 1
+                state.global_step = global_step
+                state.epoch = epoch
+                state.micro_step = 0
                 train_loss = accumulated_loss / max(1, accumulated_targets)
                 accumulated_loss = 0.0
                 accumulated_targets = 0
 
                 if global_step == 1 or global_step % training_config.log_interval == 0:
-                    append_jsonl(
-                        log_path,
-                        {
-                            "step": global_step,
+                    learning_rate = optimizer.param_groups[0]["lr"]
+                    event_logger.log(
+                        "train_step",
+                        step=global_step,
+                        metrics={
                             "train_loss": train_loss,
-                            "learning_rate": optimizer.param_groups[0]["lr"],
+                            "learning_rate": learning_rate,
                         },
                     )
                     print(
                         f"Step {global_step}/{training_config.max_steps} "
                         f"| Train Loss {train_loss:.6f}"
-                        f" | Learning Rate {optimizer.param_groups[0]['lr']:.2e}"
+                        f" | Learning Rate {learning_rate:.2e}"
                     )
 
                 if (
@@ -428,19 +491,21 @@ def main() -> int:
                         f"Loss {val_loss:.6f} | "
                         f"Targets {int(metrics['target_tokens']):,}"
                     )
-                    append_jsonl(
-                        log_path,
-                        {
-                            "step": global_step,
-                            "validation_loss": (
-                                val_loss if math.isfinite(val_loss) else None
-                            ),
+                    event_logger.log(
+                        "validation",
+                        step=global_step,
+                        metrics={
+                            "validation_loss": val_loss,
                             "validation_target_tokens": metrics["target_tokens"],
+                            "validation_batches": metrics["batches"],
+                            "validation_skipped_batches": metrics["skipped_batches"],
                         },
                     )
                     if math.isfinite(val_loss) and val_loss < best_loss:
                         best_loss = val_loss
+                        state.best_metric = best_loss
                         save_checkpoint(
+                            manager,
                             best_path,
                             model,
                             optimizer,
@@ -448,8 +513,7 @@ def main() -> int:
                             scaler,
                             model_config,
                             training_config,
-                            global_step,
-                            best_loss,
+                            state,
                         )
                     model.train()
 
@@ -457,7 +521,9 @@ def main() -> int:
                     global_step % training_config.save_interval == 0
                     or global_step == training_config.max_steps
                 ):
+                    state.best_metric = best_loss if math.isfinite(best_loss) else None
                     save_checkpoint(
+                        manager,
                         latest_path,
                         model,
                         optimizer,
@@ -465,12 +531,12 @@ def main() -> int:
                         scaler,
                         model_config,
                         training_config,
-                        global_step,
-                        best_loss,
+                        state,
                     )
                 if global_step >= training_config.max_steps:
                     break
             epoch += 1
+            state.epoch = epoch
     finally:
         train_dataset.close()
         validation_dataset.close()
