@@ -25,7 +25,8 @@ def sequence_row(modality: str, record_id: str, sequence: str, split: str) -> di
 
 
 def text_row(record_id: str, text: str, split: str) -> dict:
-    return {"record_id": record_id, "modality": "text", "text": text, "split": split}
+    # Canonical BioTextRecord serialization has no modality field.
+    return {"record_id": record_id, "text": text, "split": split}
 
 
 class FilterCrossSplitContentDuplicatesTests(unittest.TestCase):
