@@ -150,52 +150,68 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
             output_dir = root / "run"
             tokenizers = {modality: TinyTokenizer() for modality in _MODALITIES}
             encoders, models = make_encoders()
+            first = None
+            resumed = None
+            try:
+                first = run_multimodal_pretraining(
+                    make_config(alignment_path, record_paths, output_dir),
+                    encoders=encoders,
+                    tokenizers=tokenizers,
+                )
 
-            first = run_multimodal_pretraining(
-                make_config(alignment_path, record_paths, output_dir),
-                encoders=encoders,
-                tokenizers=tokenizers,
-            )
+                self.assertEqual(first.train_dataset.split, "train")
+                self.assertEqual(first.validation_dataset.split, "validation")
+                self.assertEqual(len(first.train_dataset), 8)
+                self.assertEqual(len(first.validation_dataset), 8)
+                train_ids = {row["example_id"] for row in first.train_dataset.samples}
+                validation_ids = {row["example_id"] for row in first.validation_dataset.samples}
+                self.assertTrue(all(example_id.startswith("train-") for example_id in train_ids))
+                self.assertTrue(all(example_id.startswith("validation-") for example_id in validation_ids))
+                self.assertFalse(any(example_id.startswith("test-") for example_id in train_ids))
+                self.assertFalse(any(example_id.startswith("test-") for example_id in validation_ids))
 
-            self.assertEqual(first.train_dataset.split, "train")
-            self.assertEqual(first.validation_dataset.split, "validation")
-            self.assertEqual(len(first.train_dataset), 8)
-            self.assertEqual(len(first.validation_dataset), 8)
-            self.assertTrue(all(row["split"] == "train" for row in first.train_dataset.samples))
-            self.assertTrue(all(row["split"] == "validation" for row in first.validation_dataset.samples))
-            self.assertNotIn("test-0-0", {row["example_id"] for row in first.train_dataset.samples})
-            self.assertNotIn("test-0-0", {row["example_id"] for row in first.validation_dataset.samples})
+                # The public dataset split attribute and the IDs selected from
+                # the alignment manifest are the authoritative split checks.
+                # Dataset records are lazy-loaded and may hold open file handles.
+                self.assertEqual(len(first.history), 1)
+                self.assertEqual(first.trainer.global_step, 1)
+                self.assertGreater(first.history[0]["train"]["pairs"], 0)
+                self.assertIn("validation", first.history[0])
+                for modality, model in models.items():
+                    self.assertGreater(model.encode_calls, 0, f"{modality} encoder was not exercised.")
 
-            self.assertEqual(len(first.history), 1)
-            self.assertEqual(first.trainer.global_step, 1)
-            self.assertGreater(first.history[0]["train"]["pairs"], 0)
-            self.assertIn("validation", first.history[0])
-            for modality, model in models.items():
-                self.assertGreater(model.encode_calls, 0, f"{modality} encoder was not exercised.")
+                self.assertTrue((output_dir / "run_config.json").is_file())
+                self.assertTrue((output_dir / "metrics.jsonl").is_file())
+                checkpoint = output_dir / "latest.pt"
+                self.assertTrue(checkpoint.is_file())
+                saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
+                self.assertEqual(set(saved["encoder_states"]), set(_MODALITIES))
+                self.assertEqual(saved["next_epoch"], 1)
 
-            self.assertTrue((output_dir / "run_config.json").is_file())
-            self.assertTrue((output_dir / "metrics.jsonl").is_file())
-            checkpoint = output_dir / "latest.pt"
-            self.assertTrue(checkpoint.is_file())
-            saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-            self.assertEqual(set(saved["encoder_states"]), set(_MODALITIES))
-            self.assertEqual(saved["next_epoch"], 1)
+                resumed_encoders, _ = make_encoders()
+                resumed = run_multimodal_pretraining(
+                    make_config(alignment_path, record_paths, output_dir, epochs=2),
+                    encoders=resumed_encoders,
+                    tokenizers=tokenizers,
+                    resume_from=checkpoint,
+                )
+                self.assertEqual(len(resumed.history), 1)
+                self.assertEqual(resumed.history[0]["epoch"], 2)
+                self.assertEqual(resumed.trainer.global_step, 2)
+                self.assertEqual(resumed.trainer.start_epoch, 1)
 
-            resumed_encoders, _ = make_encoders()
-            resumed = run_multimodal_pretraining(
-                make_config(alignment_path, record_paths, output_dir, epochs=2),
-                encoders=resumed_encoders,
-                tokenizers=tokenizers,
-                resume_from=checkpoint,
-            )
-            self.assertEqual(len(resumed.history), 1)
-            self.assertEqual(resumed.history[0]["epoch"], 2)
-            self.assertEqual(resumed.trainer.global_step, 2)
-            self.assertEqual(resumed.trainer.start_epoch, 1)
-
-            with (output_dir / "metrics.jsonl").open(encoding="utf-8") as handle:
-                metrics = [json.loads(line) for line in handle if line.strip()]
-            self.assertEqual([row["epoch"] for row in metrics], [1, 2])
+                with (output_dir / "metrics.jsonl").open(encoding="utf-8") as handle:
+                    metrics = [json.loads(line) for line in handle if line.strip()]
+                self.assertEqual([row["epoch"] for row in metrics], [1, 2])
+            finally:
+                # On Windows, TemporaryDirectory cannot remove JSONL files
+                # while lazy datasets still own open handles.
+                if first is not None:
+                    first.train_dataset.close()
+                    first.validation_dataset.close()
+                if resumed is not None:
+                    resumed.train_dataset.close()
+                    resumed.validation_dataset.close()
 
 
 if __name__ == "__main__":
