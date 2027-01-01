@@ -26,17 +26,24 @@ def sequence_record(record_id: str, modality: str, sequence: str, split: str) ->
     }
 
 
-def alignment_row(example_id: str, split: str, source_id: str, target_id: str) -> dict:
+def alignment_row(
+    example_id: str,
+    split: str,
+    source_id: str,
+    target_id: str,
+    source_modality: str = "dna",
+    target_modality: str = "protein",
+) -> dict:
     return {
         "example_id": example_id,
         "split": split,
         "pair": {
             "source_record_id": source_id,
-            "source_modality": "dna",
-            "source_entity_id": "gene:1",
+            "source_modality": source_modality,
+            "source_entity_id": "entity:source",
             "target_record_id": target_id,
-            "target_modality": "protein",
-            "target_entity_id": "protein:1",
+            "target_modality": target_modality,
+            "target_entity_id": "entity:target",
             "relation_id": "rel:1",
             "relation_type": "encodes",
             "evidence": [{"source": "test", "source_id": "evidence:1"}],
@@ -65,25 +72,29 @@ class MultimodalPretrainingReadinessTests(unittest.TestCase):
             self.alignment,
             [
                 alignment_row("train-1", "train", "dna-1", "protein-1"),
-                alignment_row("val-1", "validation", "dna-2", "protein-2"),
+                alignment_row(
+                    "val-1", "validation", "rna-1", "text-1", "rna", "text"
+                ),
             ],
         )
         write_jsonl(
             self.paths["dna"],
             [
                 sequence_record("dna-1", "dna", "ACGTACGT", "train"),
-                sequence_record("dna-2", "dna", "TGCATGCA", "validation"),
             ],
         )
         write_jsonl(
             self.paths["protein"],
-            [
-                sequence_record("protein-1", "protein", "MKWV", "train"),
-                sequence_record("protein-2", "protein", "ACDE", "validation"),
-            ],
+            [sequence_record("protein-1", "protein", "MKWV", "train")],
         )
-        write_jsonl(self.paths["rna"], [])
-        write_jsonl(self.paths["text"], [])
+        write_jsonl(
+            self.paths["rna"],
+            [sequence_record("rna-1", "rna", "ACGU", "validation")],
+        )
+        write_jsonl(
+            self.paths["text"],
+            [{"record_id": "text-1", "text": "gene expression context", "split": "validation"}],
+        )
 
         report = self.audit()
         self.assertEqual(
@@ -92,6 +103,31 @@ class MultimodalPretrainingReadinessTests(unittest.TestCase):
         self.assertEqual(report["alignment"]["splits"]["train"], 1)
         self.assertEqual(report["alignment"]["splits"]["validation"], 1)
         self.assertEqual(report["blockers"], [])
+        self.assertEqual(report["alignment"]["missing_modalities"], [])
+        self.assertEqual(
+            set(report["alignment"]["modality_coverage"]),
+            {"dna", "rna", "protein", "text"},
+        )
+
+    def test_missing_rna_or_text_alignment_coverage_blocks_readiness(self) -> None:
+        for missing_modality, target in (("rna", "text"), ("text", "rna")):
+            with self.subTest(missing_modality=missing_modality):
+                write_jsonl(
+                    self.alignment,
+                    [
+                        alignment_row("train-1", "train", "dna-1", "protein-1"),
+                        alignment_row(
+                            "val-1", "validation", "protein-2", f"{target}-1",
+                            "protein", target,
+                        ),
+                    ],
+                )
+                for modality in ("dna", "rna", "protein", "text"):
+                    write_jsonl(self.paths[modality], [])
+                report = self.audit()
+                self.assertEqual(report["status"], "blocked")
+                self.assertIn("missing_modality_coverage", report["blockers"])
+                self.assertIn(missing_modality, report["alignment"]["missing_modalities"])
 
     def test_missing_referenced_record_blocks_readiness(self) -> None:
         write_jsonl(
