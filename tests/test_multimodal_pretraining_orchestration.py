@@ -22,6 +22,7 @@ class MultimodalPretrainingConfigTests(unittest.TestCase):
     def test_default_8gb_starting_configuration(self):
         cfg = config()
         self.assertEqual(cfg.train_batch_size, 2)
+        self.assertEqual(cfg.validation_batch_size, 8)
         self.assertEqual(cfg.grad_accumulation_steps, 8)
         self.assertEqual(cfg.precision, "auto")
         self.assertEqual(cfg.device, "auto")
@@ -30,9 +31,11 @@ class MultimodalPretrainingConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config(input_dims={"dna": 256})
 
-    def test_rejects_train_batch_below_two(self):
+    def test_rejects_train_or_validation_batch_below_two(self):
         with self.assertRaises(ValueError):
             config(train_batch_size=1)
+        with self.assertRaises(ValueError):
+            config(validation_batch_size=1)
 
     def test_rejects_invalid_length_or_dimension(self):
         with self.assertRaises(ValueError):
