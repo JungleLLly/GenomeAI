@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 from typing import Any, Mapping
-
-from torch import nn
 
 from genome_data import AlignmentPairDataset, create_alignment_dataloader
 from genome_models.alignment import MultimodalAlignmentEncoder
@@ -62,8 +60,8 @@ class MultimodalPretrainingConfig:
         for name, mapping in (("max_lengths", self.max_lengths), ("input_dims", self.input_dims)):
             if any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in mapping.values()):
                 raise ValueError(f"Every {name} value must be a positive integer.")
-        if self.train_batch_size < 2 or self.validation_batch_size < 1:
-            raise ValueError("train_batch_size must be >= 2 and validation_batch_size >= 1.")
+        if self.train_batch_size < 2 or self.validation_batch_size < 2:
+            raise ValueError("train_batch_size and validation_batch_size must both be >= 2.")
         if self.grad_accumulation_steps <= 0 or self.num_workers < 0:
             raise ValueError("grad_accumulation_steps must be positive and num_workers non-negative.")
         if self.projection_dim <= 0 or self.epochs <= 0:
@@ -150,6 +148,8 @@ def run_multimodal_pretraining(
         group_by_modality_pair=True,
         singleton_policy=config.singleton_policy,
     )
+    # Validation is deterministic but still pair-aware: mixed-modality batches
+    # could fragment a valid pair group into singletons with no InfoNCE signal.
     validation_loader = create_alignment_dataloader(
         validation_dataset,
         batch_size=config.validation_batch_size,
@@ -157,7 +157,8 @@ def run_multimodal_pretraining(
         num_workers=config.num_workers,
         pin_memory=config.pin_memory,
         seed=config.seed,
-        group_by_modality_pair=False,
+        group_by_modality_pair=True,
+        singleton_policy="error",
     )
 
     alignment_encoder = MultimodalAlignmentEncoder(encoders)
