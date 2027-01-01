@@ -417,8 +417,12 @@ def create_alignment_dataloader(
 
     Pair-aware mode makes each batch homogeneous by directed modality pair.
     """
-    if batch_size <= 0:
-        raise ValueError("batch_size must be positive.")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+        raise ValueError("batch_size must be a positive integer.")
+    if group_by_modality_pair and batch_size < 2:
+        raise ValueError("pair-aware contrastive batch_size must be at least 2.")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise ValueError("seed must be an integer.")
     if num_workers < 0:
         raise ValueError("num_workers cannot be negative.")
     generator = torch.Generator()
