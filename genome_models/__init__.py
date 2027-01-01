@@ -5,6 +5,10 @@ from genome_models.alignment import (
     EncodedAlignmentPair,
     MultimodalAlignmentEncoder,
 )
+from genome_models.contrastive import (
+    ContrastiveLossOutput,
+    MultimodalContrastiveLoss,
+)
 from genome_models.fusion import CrossModalFusion, FusionOutput
 from genome_models.interfaces import (
     DNAEncoderAdapter,
@@ -18,6 +22,7 @@ from genome_models.interfaces import (
 )
 
 __all__ = [
+    "ContrastiveLossOutput",
     "CrossModalFusion",
     "DNAEncoderAdapter",
     "EncodedAlignmentBatch",
@@ -26,6 +31,7 @@ __all__ = [
     "FusionOutput",
     "Modality",
     "MultimodalAlignmentEncoder",
+    "MultimodalContrastiveLoss",
     "MultimodalEncoder",
     "ProteinEncoderAdapter",
     "RNAEncoderAdapter",
