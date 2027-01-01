@@ -1,8 +1,13 @@
 import unittest
+from pathlib import Path
+import sys
 
 import torch
 
-from evaluate_text_checkpoint import iter_non_overlapping_blocks
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.evaluate_text_checkpoint import iter_non_overlapping_blocks
 
 
 class NonOverlappingBlockTests(unittest.TestCase):
