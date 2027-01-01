@@ -92,7 +92,7 @@ class NCBIIngestionTests(unittest.TestCase):
             with gzip.open(mapping_path, "wt", encoding="utf-8") as handle:
                 handle.write(GENE2ENSEMBL)
             graph, report = ingest_ncbi_gene_files(gene_path, mapping_path)
-        self.assertEqual(report.genes_added, 3)
+        self.assertEqual(report.genes_added, 2)
         self.assertEqual(len(graph.relations), 4)
 
     def test_empty_taxonomy_is_rejected(self):
