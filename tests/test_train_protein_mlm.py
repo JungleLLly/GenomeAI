@@ -89,6 +89,21 @@ class TestProteinTrainingSmoke(unittest.TestCase):
             self.assertTrue(all(event["modality"] == "protein" for event in events))
             self.assertTrue(all("event" in event and "metrics" in event for event in events))
 
+            # Resuming from the newly written unified checkpoint at the same
+            # max step must load successfully without truncating the event log.
+            with (
+                patch("sys.argv", arguments + ["--resume"]),
+                patch(
+                    "scripts.train_protein_mlm.ProteinConfig",
+                    return_value=test_config,
+                ),
+            ):
+                self.assertEqual(train_protein_mlm.main(), 0)
+            resumed_events = (output_dir / "training_log.jsonl").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            self.assertEqual(len(resumed_events), len(events))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
