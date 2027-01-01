@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import tempfile
+from typing import Any, Mapping
 
 from genome_knowledge import BioKnowledgeGraph, query_entities, traverse_graph
 
@@ -20,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument("--identifier-value")
     query.add_argument("--name-contains")
     query.add_argument("--limit", type=int, default=100)
+    query.add_argument("--output", type=Path, help="Optional JSON output file; defaults to stdout.")
 
     traversal = subparsers.add_parser("traverse", help="Explore evidence-backed graph paths.")
     traversal.add_argument("--start", required=True, help="Starting entity ID.")
@@ -31,7 +35,33 @@ def build_parser() -> argparse.ArgumentParser:
     traversal.add_argument("--target-entity-type", action="append", dest="target_entity_types",
                            choices=("gene", "transcript", "protein", "disease", "pathway"))
     traversal.add_argument("--max-results", type=int, default=100)
+    traversal.add_argument("--output", type=Path, help="Optional JSON output file; defaults to stdout.")
     return parser
+
+
+def _write_result(result: Mapping[str, Any], output: Path | None) -> None:
+    """Write stable, human-readable JSON to stdout or atomically to a file."""
+    payload = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
+    if output is None:
+        print(payload, end="")
+        return
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{output.name}.", suffix=".tmp", dir=output.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, output)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def main() -> int:
@@ -77,7 +107,7 @@ def main() -> int:
             max_results=args.max_results,
         ).to_dict()
 
-    print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+    _write_result(result, args.output)
     return 0
 
 
