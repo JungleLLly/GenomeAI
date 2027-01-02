@@ -40,6 +40,10 @@ class PretrainedFusionTrainingTests(unittest.TestCase):
         self.assertTrue(model.training)
         self.assertTrue(all(p.requires_grad for p in model.parameters()))
 
+    def test_cpu_progress_memory_suffix_is_empty(self):
+        _, trainer = self.make_trainer(True)
+        self.assertEqual(trainer._cuda_memory(), "")
+
     def test_checkpoint_restores_mid_epoch_batch_cursor(self):
         _, trainer = self.make_trainer(True)
         trainer._make_scheduler(5)
