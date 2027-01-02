@@ -47,19 +47,20 @@ leakage remains a documented limitation, not a blocker.
 
 ## Live progress and timing logs
 
-Before each batch fetch, the trainer emits and flushes a `waiting_for_batch`
-marker. Once the DataLoader yields, it emits `data_ready` with the measured
-wait duration. This makes synchronous JSONL reads/tokenization visible even
-when the first batch takes a long time. It then emits `forward_completed`
-after the encoder/objective forward pass.
+Progress output is rate-limited by `--log-every-batches` (default: `100`).
+Training and validation each emit one concise summary after every N batches
+and at the final batch of the epoch. The summary includes epoch/batch position,
+completion percentage, the batch window covered, window-average loss and data
+wait/forward/backward/optimizer timings, average wall time per batch, elapsed
+time, ETA, learning rate (training), and CUDA allocated/reserved/peak memory.
+Timing is still collected for every batch; only console output is sampled.
 
-Training summaries include epoch/batch position, optimizer step (which advances
-only at gradient-accumulation boundaries), loss, pair count, data wait, forward,
-backward and optimizer-step durations, average wall time per processed batch,
-epoch elapsed time, ETA, learning rate, and CUDA allocated/reserved/peak memory.
-Validation emits the same wait/data-ready/forward-completed markers and a
-per-batch summary with loss, pair count, durations, elapsed/average time and
-CUDA memory.
+For detailed diagnosis, set `--log-every-batches 1`. This restores the
+per-batch `waiting_for_batch`, `data_ready`, `forward_started`, and
+`forward_completed` markers plus a summary for every batch. A value of 1 is
+intentionally verbose and should generally be reserved for short debugging
+runs. Values greater than 1 do not print intermediate stage markers, keeping
+long-running terminal logs compact.
 
 CUDA synchronization is used around measured model/optimizer stages so reported
 GPU stage durations include queued kernel execution rather than only CPU launch
