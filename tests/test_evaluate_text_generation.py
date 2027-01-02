@@ -55,7 +55,7 @@ class GenerationDiagnosticsTests(unittest.TestCase):
             )
 
     def test_repetition_and_special_token_metrics(self):
-        metrics = analyze_generated_tokens([4, 4, 5, 4], {5})
+        metrics = analyze_generated_tokens([4, 4, 4, 5], {5})
         self.assertEqual(metrics["generated_tokens"], 4)
         self.assertEqual(metrics["unique_tokens"], 2)
         self.assertAlmostEqual(metrics["unique_token_ratio"], 0.5)
