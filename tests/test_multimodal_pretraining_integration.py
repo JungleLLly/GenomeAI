@@ -134,7 +134,7 @@ def make_encoders():
     return adapters, models
 
 
-def make_config(alignment_path, record_paths, output_dir, *, epochs=1):
+def make_config(alignment_path, record_paths, output_dir, *, epochs=1, log_every_batches=100):
     return MultimodalPretrainingConfig(
         alignment_jsonl=str(alignment_path),
         record_paths=record_paths,
@@ -157,6 +157,7 @@ def make_config(alignment_path, record_paths, output_dir, *, epochs=1):
         device="cpu",
         seed=17,
         epochs=epochs,
+        log_every_batches=log_every_batches,
     )
 
 
@@ -203,10 +204,11 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
                         tokenizers=tokenizers,
                     )
                 progress_text = progress_log.getvalue()
-                self.assertIn("[train] epoch=1/1 batch=1/4 waiting_for_batch", progress_text)
-                self.assertIn("[train] epoch=1/1 batch=4/4 optimizer_step=1", progress_text)
-                self.assertNotIn("[train] epoch=1/1 batch=5/4", progress_text)
-                self.assertNotIn("[validation] batch=5/4 waiting_for_batch", progress_text)
+                self.assertIn("[train] epoch=1/1 batch=4/4 progress=100.0%", progress_text)
+                self.assertIn("[validation] batch=4/4 progress=100.0%", progress_text)
+                self.assertNotIn("waiting_for_batch", progress_text)
+                self.assertNotIn("forward_started", progress_text)
+                self.assertNotIn("batch=5/4", progress_text)
 
                 self.assertEqual(first.train_dataset.split, "train")
                 self.assertEqual(first.validation_dataset.split, "validation")
@@ -268,6 +270,36 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
                 if resumed is not None:
                     resumed.train_dataset.close()
                     resumed.validation_dataset.close()
+
+
+    def test_log_interval_one_keeps_detailed_batch_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            alignment_path, record_paths = write_synthetic_corpus(root)
+            tokenizers = {modality: TinyTokenizer() for modality in _MODALITIES}
+            encoders, _ = make_encoders()
+            run = None
+            try:
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    run = run_multimodal_pretraining(
+                        make_config(
+                            alignment_path, record_paths, root / "verbose_run",
+                            log_every_batches=1,
+                        ),
+                        encoders=encoders,
+                        tokenizers=tokenizers,
+                    )
+                logged = output.getvalue()
+                self.assertIn("[train] epoch=1/1 batch=1/4 waiting_for_batch", logged)
+                self.assertIn("[train] epoch=1/1 batch=1/4 forward_started", logged)
+                self.assertIn("[validation] batch=1/4 waiting_for_batch", logged)
+                self.assertIn("[validation] batch=4/4 forward_completed", logged)
+            finally:
+                if run is not None:
+                    run.train_dataset.close()
+                    run.validation_dataset.close()
+
 
 
 if __name__ == "__main__":
