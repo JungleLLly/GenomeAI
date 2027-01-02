@@ -45,6 +45,19 @@ payloads remain lazy-read from the original files during batch creation.
 Source records and split assignments remain read-only. Duplicate-content
 leakage remains a documented limitation, not a blocker.
 
+## Live progress and timing logs
+
+The trainer prints and flushes one progress line for every training batch and
+every validation batch. Training lines include epoch/batch position, optimizer
+step (which advances only at gradient-accumulation boundaries), current batch
+loss and pair count, batch compute time, average wall time per processed batch,
+epoch elapsed time, estimated remaining epoch time, learning rate, and CUDA
+allocated/reserved/peak memory when running on CUDA. Validation lines include
+batch position, loss, pair count, batch time, elapsed/average time, and CUDA
+memory. The batch compute timer starts after the DataLoader yields the batch;
+the epoch elapsed and average wall-batch timers include data loading. ETA is an
+online estimate and may fluctuate with variable sequence lengths and I/O.
+
 ## Run
 
 PowerShell from repository root:
