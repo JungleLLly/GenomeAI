@@ -150,6 +150,11 @@ def main() -> int:
         raise ValueError("--max-length must be at least 8.")
     if args.pairs_per_group < 2 or args.batch_size < 2:
         raise ValueError("--pairs-per-group and --batch-size must both be >= 2.")
+    if args.pairs_per_group != args.batch_size:
+        raise ValueError(
+            "For this first smoke test, --pairs-per-group must equal --batch-size "
+            "so each modality-pair group is exercised in exactly one optimizer step."
+        )
     if args.fusion_dim <= 0 or args.fusion_dim % 4 != 0:
         raise ValueError("--fusion-dim must be a positive multiple of 4.")
 
