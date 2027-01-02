@@ -342,7 +342,7 @@ class MultimodalAlignmentTrainer:
                         print(
                             f"[validation] batch={batch_index}/{total_batches} skipped=no_usable_pairs "
                             f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
-                    f"batch_s={time.perf_counter() - batch_started:.2f} "
+                            f"batch_s={time.perf_counter() - batch_started:.2f} "
                             f"elapsed_s={time.perf_counter() - validation_started:.1f}",
                             flush=True,
                         )
@@ -415,7 +415,7 @@ class MultimodalAlignmentTrainer:
             index = 0
             while True:
                 print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
                     "waiting_for_batch", flush=True,
                 )
                 data_started = time.perf_counter()
@@ -451,8 +451,10 @@ class MultimodalAlignmentTrainer:
                     accumulated_pairs += n
                     loss_sum += float(loss.detach().float().item()) * n
                     pair_sum += n
-                boundary = ((index + 1) % self.config.grad_accumulation_steps == 0 or index + 1 == batches)
+                boundary = (index % self.config.grad_accumulation_steps == 0 or index == batches)
+                optimizer_s = 0.0
                 if boundary and accumulated_pairs:
+                    optimizer_started = time.perf_counter()
                     self.scaler.unscale_(self.optimizer)
                     for parameter in self.parameters:
                         if parameter.grad is not None:
@@ -466,17 +468,19 @@ class MultimodalAlignmentTrainer:
                     self.scaler.update()
                     self.optimizer.zero_grad(set_to_none=True)
                     self.scheduler.step()
+                    self._sync_device()
+                    optimizer_s = time.perf_counter() - optimizer_started
                     self.global_step += 1
                     accumulated_pairs = 0
                     if (
                         save_every_steps
                         and self.global_step % save_every_steps == 0
-                        and index + 1 < batches
+                        and index < batches
                     ):
                         self.save_checkpoint(
                             out_dir / "latest.pt",
                             next_epoch=epoch,
-                            next_batch_index=index + 1,
+                            next_batch_index=index,
                         )
                     if max_steps is not None and self.global_step >= max_steps:
                         stop_after_batch = True
@@ -489,9 +493,9 @@ class MultimodalAlignmentTrainer:
                     backward_s = 0.0
                 batch_elapsed = time.perf_counter() - batch_started
                 epoch_elapsed = time.perf_counter() - epoch_started
-                processed_batches = index + 1 - resume_batch_index
+                processed_batches = index - resume_batch_index
                 average_batch = epoch_elapsed / max(processed_batches, 1)
-                remaining_batches = max(batches - index - 1, 0)
+                remaining_batches = max(batches - index, 0)
                 eta_seconds = average_batch * remaining_batches
                 batch_loss_value = float(loss.detach().float().item()) if loss is not None else float("nan")
                 print(
@@ -499,7 +503,8 @@ class MultimodalAlignmentTrainer:
                     f"optimizer_step={self.global_step} "
                     f"loss={batch_loss_value:.6f} pairs={batch_pairs} "
                     f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
-                    f"backward_s={backward_s:.2f} batch_compute_s={batch_elapsed:.2f} "
+                    f"backward_s={backward_s:.2f} optimizer_s={optimizer_s:.2f} "
+                    f"batch_compute_s={batch_elapsed:.2f} "
                     f"avg_wall_batch_s={average_batch:.2f} "
                     f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
                     f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
