@@ -13,7 +13,9 @@ Required sources:
 ## Biological pairing policy
 
 - DNA records are reconstructed from the GRCh38 genomic exon coordinates in GTF, in transcript order and strand orientation.
-- A DNA/RNA pair is emitted only when the reconstructed exon sequence exactly matches the GENCODE transcript FASTA sequence after T/U normalization.
+- GENCODE v50 transcript FASTA is biologically transcript RNA but represents bases using A/C/G/T. The builder converts T to U before writing GenomeAI RNA records, whose canonical alphabet is A/C/G/U/N.
+- A DNA/RNA pair is emitted only when the reconstructed exon sequence exactly matches the normalized transcript sequence after converting RNA U back to DNA T for comparison.
+- RNA sequence length and SHA256 metadata are calculated from the normalized A/C/G/U/N sequence; raw source files are never modified.
 - RNA/protein pairs require a shared transcript accession in the GENCODE protein FASTA header.
 - RNA/text pairs require an unambiguous NCBI GeneID mapping and a non-empty NCBI Gene summary.
 - gene2pubmed PMIDs are stored as provenance metadata. They are not represented as abstracts. PubMed abstract acquisition is a separate data-ingestion step and must not be fabricated from PMID identifiers.
@@ -41,6 +43,14 @@ Smoke test (small, deterministic transcript subset):
     Set-Location D:\GenomeAI
     $env:PYTHONPATH = (Get-Location).Path
     python .\scripts\build_raw_fusion_dataset.py --max-transcripts 100
+
+Run the strict modality and alignment audits against the smoke output before considering a full rebuild:
+
+    $DataRoot = "E:\\GenomeAIData\\06_fusion_training_smoke"
+    $ReportRoot = "E:\\GenomeAIData\\07_audit_reports_smoke"
+    New-Item -ItemType Directory -Force $ReportRoot | Out-Null
+    python .\\scripts\\audit_multimodal_training_data.py --dna-records "$DataRoot\\dna.jsonl" --rna-records "$DataRoot\\rna.jsonl" --protein-records "$DataRoot\\protein.jsonl" --text-records "$DataRoot\\text.jsonl" --report "$ReportRoot\\modality_audit.json" --strict
+    python .\\scripts\\audit_multimodal_pretraining_readiness.py --alignment-jsonl "$DataRoot\\alignment.jsonl" --dna-records "$DataRoot\\dna.jsonl" --rna-records "$DataRoot\\rna.jsonl" --protein-records "$DataRoot\\protein.jsonl" --text-records "$DataRoot\\text.jsonl" --report "$ReportRoot\\alignment_readiness.json" --strict
 
 Full build:
 
