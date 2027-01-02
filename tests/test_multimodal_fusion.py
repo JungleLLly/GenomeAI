@@ -72,9 +72,17 @@ class TestMultimodalFusionModel(unittest.TestCase):
     def test_missing_modality_per_sample(self):
         ids = torch.randint(0, 50, (2, 6))
         mask = torch.tensor([[1, 1, 1, 1, 1, 1], [0, 0, 0, 0, 0, 0]])
-        output = self.model({"dna": {"input_ids": ids, "attention_mask": mask}})
-        self.assertTrue(output["attention_mask"][0].all())
-        self.assertFalse(output["attention_mask"][1].any())
+        text_ids = torch.randint(0, 100, (2, 3))
+        text_mask = torch.tensor([[0, 0, 0], [1, 1, 1]])
+        output = self.model({
+            "text": {"input_ids": text_ids, "attention_mask": text_mask},
+            "dna": {"input_ids": ids, "attention_mask": mask},
+        })
+        # Concatenation order is text then DNA.
+        self.assertFalse(output["attention_mask"][0, :3].any())
+        self.assertTrue(output["attention_mask"][0, 3:].all())
+        self.assertTrue(output["attention_mask"][1, :3].all())
+        self.assertFalse(output["attention_mask"][1, 3:].any())
         self.assertTrue(torch.isfinite(output["pooled_output"]).all())
 
     def test_rejects_sample_without_any_modality(self):
