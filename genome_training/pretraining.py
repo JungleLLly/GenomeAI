@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from genome_data import AlignmentPairDataset, create_alignment_dataloader
+from genome_data import AlignmentDatasetIndex, AlignmentPairDataset, create_alignment_dataloader
 from genome_models.alignment import MultimodalAlignmentEncoder
 from genome_models.fusion import CrossModalFusion
 from genome_models.contrastive import MultimodalContrastiveLoss
@@ -141,12 +141,21 @@ def run_multimodal_pretraining(
         if getattr(adapter, "modality", None) != modality or not callable(getattr(adapter, "encode", None)):
             raise ValueError(f"Invalid encoder adapter for modality {modality!r}.")
 
+    # Build one shared index for train and validation. The test split is
+    # intentionally not indexed or loaded during pretraining.
+    dataset_index = AlignmentDatasetIndex(
+        config.alignment_jsonl,
+        record_paths=config.record_paths,
+        splits=("train", "validation"),
+        progress=True,
+    )
     train_dataset = AlignmentPairDataset(
         config.alignment_jsonl,
         record_paths=config.record_paths,
         tokenizers=tokenizers,
         split="train",
         max_lengths=config.max_lengths,
+        index=dataset_index,
     )
     validation_dataset = AlignmentPairDataset(
         config.alignment_jsonl,
@@ -154,6 +163,7 @@ def run_multimodal_pretraining(
         tokenizers=tokenizers,
         split="validation",
         max_lengths=config.max_lengths,
+        index=dataset_index,
     )
     train_loader = create_alignment_dataloader(
         train_dataset,
