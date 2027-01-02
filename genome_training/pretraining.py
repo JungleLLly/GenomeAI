@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from genome_data import AlignmentPairDataset, create_alignment_dataloader
+from genome_data import AlignmentDatasetIndex, AlignmentPairDataset, create_alignment_dataloader
 from genome_models.alignment import MultimodalAlignmentEncoder
 from genome_models.fusion import CrossModalFusion
 from genome_models.contrastive import MultimodalContrastiveLoss
@@ -49,6 +49,8 @@ class MultimodalPretrainingConfig:
     epochs: int = 1
     max_steps: int | None = None
     save_every_steps: int = 0
+    freeze_encoders: bool = False
+    log_every_batches: int = 100
 
     def __post_init__(self) -> None:
         if not self.alignment_jsonl:
@@ -84,6 +86,10 @@ class MultimodalPretrainingConfig:
             raise ValueError("max_steps must be positive when supplied.")
         if self.save_every_steps < 0:
             raise ValueError("save_every_steps cannot be negative.")
+        if not isinstance(self.freeze_encoders, bool):
+            raise TypeError("freeze_encoders must be a boolean.")
+        if isinstance(self.log_every_batches, bool) or not isinstance(self.log_every_batches, int) or self.log_every_batches <= 0:
+            raise ValueError("log_every_batches must be a positive integer.")
         if self.singleton_policy not in {"error", "drop"}:
             raise ValueError("singleton_policy must be 'error' or 'drop'.")
         if self.learning_rate <= 0 or self.weight_decay < 0 or self.temperature <= 0:
@@ -138,12 +144,21 @@ def run_multimodal_pretraining(
         if getattr(adapter, "modality", None) != modality or not callable(getattr(adapter, "encode", None)):
             raise ValueError(f"Invalid encoder adapter for modality {modality!r}.")
 
+    # Build one shared index for train and validation. The test split is
+    # intentionally not indexed or loaded during pretraining.
+    dataset_index = AlignmentDatasetIndex(
+        config.alignment_jsonl,
+        record_paths=config.record_paths,
+        splits=("train", "validation"),
+        progress=True,
+    )
     train_dataset = AlignmentPairDataset(
         config.alignment_jsonl,
         record_paths=config.record_paths,
         tokenizers=tokenizers,
         split="train",
         max_lengths=config.max_lengths,
+        index=dataset_index,
     )
     validation_dataset = AlignmentPairDataset(
         config.alignment_jsonl,
@@ -151,6 +166,7 @@ def run_multimodal_pretraining(
         tokenizers=tokenizers,
         split="validation",
         max_lengths=config.max_lengths,
+        index=dataset_index,
     )
     train_loader = create_alignment_dataloader(
         train_dataset,
@@ -202,6 +218,7 @@ def run_multimodal_pretraining(
         precision=config.precision,
         device=config.device,
         seed=config.seed,
+        freeze_encoders=config.freeze_encoders,
     )
     trainer = MultimodalAlignmentTrainer(alignment_encoder, objective, config=training_config)
     output_dir = Path(config.output_dir)
@@ -215,6 +232,7 @@ def run_multimodal_pretraining(
             max_steps=config.max_steps,
             save_every_steps=config.save_every_steps,
             resume_from=resume_from,
+            log_every_batches=config.log_every_batches,
         )
     except BaseException:
         # Lazy JSONL handles must be released even when tokenization or training

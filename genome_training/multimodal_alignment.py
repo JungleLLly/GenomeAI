@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import random
+import time
 from typing import Any, Mapping
 
 import torch
@@ -27,6 +28,7 @@ class AlignmentTrainingConfig:
     precision: str = "auto"
     device: str = "auto"
     seed: int = 42
+    freeze_encoders: bool = False
 
     def __post_init__(self):
         if self.learning_rate <= 0 or self.weight_decay < 0:
@@ -41,6 +43,8 @@ class AlignmentTrainingConfig:
             raise ValueError("precision must be auto, bf16, fp16, or fp32.")
         if self.device not in {"auto", "cuda", "cpu"}:
             raise ValueError("device must be auto, cuda, or cpu.")
+        if not isinstance(self.freeze_encoders, bool):
+            raise TypeError("freeze_encoders must be a boolean.")
 
 
 class MultimodalAlignmentTrainer:
@@ -87,6 +91,8 @@ class MultimodalAlignmentTrainer:
             if not isinstance(model, nn.Module):
                 raise TypeError(f"{modality} adapter must wrap an nn.Module as .model.")
             model.to(self.device)
+            if self.config.freeze_encoders:
+                model.requires_grad_(False)
             self.encoder_models[modality] = model
         self.objective.to(self.device)
 
@@ -112,6 +118,8 @@ class MultimodalAlignmentTrainer:
         self.scheduler = None
         self.global_step = 0
         self.start_epoch = 0
+        self.resume_batch_index = 0
+        self.best_validation_loss = float("inf")
         random.seed(self.config.seed)
         torch.manual_seed(self.config.seed)
         if torch.cuda.is_available():
@@ -125,8 +133,13 @@ class MultimodalAlignmentTrainer:
         return modules
 
     def _mode(self, training):
-        for module in self._modules():
-            module.train(training)
+        # Frozen pretrained encoders stay in eval mode to disable dropout.
+        for module in self.encoder_models.values():
+            is_frozen = not any(parameter.requires_grad for parameter in module.parameters())
+            module.train(training and not is_frozen)
+        if self.fusion_model is not None:
+            self.fusion_model.train(training)
+        self.objective.train(training)
 
     def _autocast(self):
         if self.dtype is None:
@@ -194,7 +207,7 @@ class MultimodalAlignmentTrainer:
             except ImportError:
                 pass
 
-    def save_checkpoint(self, path, *, next_epoch):
+    def save_checkpoint(self, path, *, next_epoch, next_batch_index=0):
         if self.scheduler is None:
             raise RuntimeError("Build scheduler before saving.")
         path = Path(path)
@@ -204,6 +217,8 @@ class MultimodalAlignmentTrainer:
             "config": asdict(self.config),
             "global_step": self.global_step,
             "next_epoch": next_epoch,
+            "next_batch_index": next_batch_index,
+            "best_validation_loss": self.best_validation_loss,
             "encoder_states": {k: m.state_dict() for k, m in self.encoder_models.items()},
             "objective_state": self.objective.state_dict(),
             "fusion_state": (
@@ -244,6 +259,8 @@ class MultimodalAlignmentTrainer:
         self.scaler.load_state_dict(payload["scaler_state"])
         self.global_step = int(payload["global_step"])
         self.start_epoch = int(payload["next_epoch"])
+        self.resume_batch_index = int(payload.get("next_batch_index", 0))
+        self.best_validation_loss = float(payload.get("best_validation_loss", float("inf")))
         self._restore_rng(payload["rng_state"])
 
     @torch.no_grad()
@@ -272,26 +289,119 @@ class MultimodalAlignmentTrainer:
             "mean_positive_similarity": positive_sum / max(positive_n, 1),
         }
 
-    def evaluate(self, loader):
+    def _sync_device(self):
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+
+    def _cuda_memory(self):
+        if self.device.type != "cuda":
+            return ""
+        allocated = torch.cuda.memory_allocated(self.device) / (1024 ** 3)
+        reserved = torch.cuda.memory_reserved(self.device) / (1024 ** 3)
+        peak = torch.cuda.max_memory_allocated(self.device) / (1024 ** 3)
+        return f" cuda_mem={allocated:.2f}/{reserved:.2f}GiB peak={peak:.2f}GiB"
+
+    def evaluate(self, loader, *, log_every_batches=100):
+        if isinstance(log_every_batches, bool) or not isinstance(log_every_batches, int) or log_every_batches <= 0:
+            raise ValueError("log_every_batches must be a positive integer.")
         self._mode(False)
         weighted_loss = pairs = 0
         metric_totals = {"recall_at_1": 0.0, "recall_at_5": 0.0, "mean_positive_similarity": 0.0}
         metric_batches = 0
+        total_batches = len(loader)
+        validation_started = time.perf_counter()
+        log_interval = log_every_batches
+        verbose = log_interval == 1
+        window_started = time.perf_counter()
+        window_batches = window_pairs = 0
+        window_loss = window_data_wait = window_forward = 0.0
+        window_start_batch = 1
+        print(
+            f"[validation] started batches={total_batches} log_every_batches={log_interval}",
+            flush=True,
+        )
         with torch.no_grad():
-            for raw in loader:
+            iterator = iter(loader)
+            batch_index = 0
+            while batch_index < total_batches:
+                if verbose:
+                    print(
+                        f"[validation] batch={batch_index + 1}/{total_batches} waiting_for_batch",
+                        flush=True,
+                    )
+                data_started = time.perf_counter()
+                try:
+                    raw = next(iterator)
+                except StopIteration:
+                    break
+                batch_index += 1
+                data_wait_s = time.perf_counter() - data_started
+                if verbose:
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} data_ready "
+                        f"data_wait_s={data_wait_s:.2f}", flush=True,
+                    )
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} forward_started",
+                        flush=True,
+                    )
+                forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
-                    if not encoded.groups:
-                        continue
+                self._sync_device()
+                forward_s = time.perf_counter() - forward_started
+                if verbose:
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} forward_completed "
+                        f"forward_s={forward_s:.2f}", flush=True,
+                    )
+                if not encoded.groups:
+                    if verbose:
+                        print(
+                            f"[validation] batch={batch_index}/{total_batches} skipped=no_usable_pairs "
+                            f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f}",
+                            flush=True,
+                        )
+                    continue
+                with self._autocast():
                     out = self.objective(encoded)
+                self._sync_device()
                 if not torch.isfinite(out.loss).all():
                     raise FloatingPointError("Non-finite validation contrastive loss detected.")
                 n = sum(out.group_batch_sizes.values())
-                weighted_loss += float(out.loss.float().item()) * n
+                batch_loss = float(out.loss.float().item())
+                weighted_loss += batch_loss * n
                 pairs += n
                 for name, value in self._metrics(encoded).items():
                     metric_totals[name] += value
                 metric_batches += 1
+                window_batches += 1
+                window_pairs += n
+                window_loss += batch_loss * n
+                window_data_wait += data_wait_s
+                window_forward += forward_s
+
+                if batch_index % log_interval == 0 or batch_index == total_batches:
+                    now = time.perf_counter()
+                    elapsed = now - validation_started
+                    window_elapsed = now - window_started
+                    avg_batch_s = window_elapsed / max(window_batches, 1)
+                    eta_seconds = avg_batch_s * max(total_batches - batch_index, 0)
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} "
+                        f"progress={100.0 * batch_index / max(total_batches, 1):.1f}% "
+                        f"window={window_start_batch}-{batch_index} "
+                        f"loss={window_loss / max(window_pairs, 1):.6f} pairs={window_pairs} "
+                        f"data_wait_avg_s={window_data_wait / max(window_batches, 1):.2f} "
+                        f"forward_avg_s={window_forward / max(window_batches, 1):.2f} "
+                        f"avg_batch_s={avg_batch_s:.2f} elapsed_s={elapsed:.1f} "
+                        f"eta_s={eta_seconds:.1f}{self._cuda_memory()}",
+                        flush=True,
+                    )
+                    window_started = time.perf_counter()
+                    window_start_batch = batch_index + 1
+                    window_batches = window_pairs = 0
+                    window_loss = window_data_wait = window_forward = 0.0
         if not pairs:
             raise ValueError("Validation has no directed groups containing at least two pairs.")
         return {
@@ -301,11 +411,13 @@ class MultimodalAlignmentTrainer:
         }
 
     def fit(self, train_loader, validation_loader, *, epochs, checkpoint_dir,
-            max_steps=None, save_every_steps=0, resume_from=None):
+            max_steps=None, save_every_steps=0, resume_from=None, log_every_batches=100):
         if epochs <= 0 or (max_steps is not None and max_steps <= 0):
             raise ValueError("epochs and max_steps must be positive.")
         if save_every_steps < 0:
             raise ValueError("save_every_steps cannot be negative.")
+        if isinstance(log_every_batches, bool) or not isinstance(log_every_batches, int) or log_every_batches <= 0:
+            raise ValueError("log_every_batches must be a positive integer.")
         try:
             batches = len(train_loader)
         except TypeError as exc:
@@ -325,6 +437,9 @@ class MultimodalAlignmentTrainer:
         metrics_file = out_dir / "metrics.jsonl"
         history = []
         for epoch in range(self.start_epoch, epochs):
+            epoch_started = time.perf_counter()
+            resume_batch_index = self.resume_batch_index if epoch == self.start_epoch else 0
+            self.resume_batch_index = 0
             batch_sampler = getattr(train_loader, "batch_sampler", None)
             set_epoch = getattr(batch_sampler, "set_epoch", None)
             if callable(set_epoch):
@@ -333,22 +448,77 @@ class MultimodalAlignmentTrainer:
             self.optimizer.zero_grad(set_to_none=True)
             loss_sum = pair_sum = 0
             accumulated_pairs = 0
-            for index, raw in enumerate(train_loader):
+            train_iterator = iter(train_loader)
+            index = 0
+            log_interval = log_every_batches
+            verbose = log_interval == 1
+            window_started = time.perf_counter()
+            window_batches = window_pairs = 0
+            window_loss = window_data_wait = window_forward = 0.0
+            window_backward = window_optimizer = 0.0
+            window_start_batch = resume_batch_index + 1
+            print(
+                f"[train] epoch={epoch + 1}/{epochs} started "
+                f"batches={batches} log_every_batches={log_interval}",
+                flush=True,
+            )
+            while index < batches:
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
+                        "waiting_for_batch", flush=True,
+                    )
+                data_started = time.perf_counter()
+                try:
+                    raw = next(train_iterator)
+                except StopIteration:
+                    break
+                index += 1
+                data_wait_s = time.perf_counter() - data_started
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                        f"data_ready data_wait_s={data_wait_s:.2f}", flush=True,
+                    )
+                if index - 1 < resume_batch_index:
+                    # Replayed sampler batches restore the deterministic cursor;
+                    # do not count their time in the next training progress window.
+                    window_started = time.perf_counter()
+                    window_start_batch = index + 1
+                    continue
+                batch_pairs = 0
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} forward_started",
+                        flush=True,
+                    )
+                forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
+                self._sync_device()
+                forward_s = time.perf_counter() - forward_started
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                        f"forward_completed forward_s={forward_s:.2f}", flush=True,
+                    )
+                backward_started = time.perf_counter()
                 if loss is not None:
                     if not torch.isfinite(loss).all():
                         raise FloatingPointError("Non-finite training contrastive loss detected.")
                     n = sum(p.source.pooled_embedding.shape[0] for p in encoded.groups.values())
+                    batch_pairs = n
                     self.scaler.scale(loss * n).backward()
+                    self._sync_device()
+                    backward_s = time.perf_counter() - backward_started
                     accumulated_pairs += n
                     loss_sum += float(loss.detach().float().item()) * n
                     pair_sum += n
-                boundary = ((index + 1) % self.config.grad_accumulation_steps == 0 or index + 1 == batches)
-                if not boundary:
-                    continue
-                if accumulated_pairs:
+                boundary = (index % self.config.grad_accumulation_steps == 0 or index == batches)
+                optimizer_s = 0.0
+                if boundary and accumulated_pairs:
+                    optimizer_started = time.perf_counter()
                     self.scaler.unscale_(self.optimizer)
                     for parameter in self.parameters:
                         if parameter.grad is not None:
@@ -362,16 +532,69 @@ class MultimodalAlignmentTrainer:
                     self.scaler.update()
                     self.optimizer.zero_grad(set_to_none=True)
                     self.scheduler.step()
+                    self._sync_device()
+                    optimizer_s = time.perf_counter() - optimizer_started
                     self.global_step += 1
                     accumulated_pairs = 0
-                    if save_every_steps and self.global_step % save_every_steps == 0:
-                        # Mid-epoch checkpoints deliberately resume at the next epoch.
-                        self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1)
+                    if (
+                        save_every_steps
+                        and self.global_step % save_every_steps == 0
+                        and index < batches
+                    ):
+                        self.save_checkpoint(
+                            out_dir / "latest.pt",
+                            next_epoch=epoch,
+                            next_batch_index=index,
+                        )
                     if max_steps is not None and self.global_step >= max_steps:
-                        break
+                        stop_after_batch = True
+                    else:
+                        stop_after_batch = False
+                else:
+                    stop_after_batch = False
+
+                if loss is None:
+                    backward_s = 0.0
+                batch_loss_value = float(loss.detach().float().item()) if loss is not None else float("nan")
+                window_batches += 1
+                window_data_wait += data_wait_s
+                window_forward += forward_s
+                window_backward += backward_s
+                window_optimizer += optimizer_s
+                if loss is not None:
+                    window_pairs += batch_pairs
+                    window_loss += batch_loss_value * batch_pairs
+
+                if index % log_interval == 0 or index == batches or stop_after_batch:
+                    now = time.perf_counter()
+                    epoch_elapsed = now - epoch_started
+                    window_elapsed = now - window_started
+                    average_batch = window_elapsed / max(window_batches, 1)
+                    eta_seconds = average_batch * max(batches - index, 0)
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                        f"progress={100.0 * index / max(batches, 1):.1f}% "
+                        f"optimizer_step={self.global_step} window={window_start_batch}-{index} "
+                        f"loss={window_loss / max(window_pairs, 1):.6f} pairs={window_pairs} "
+                        f"data_wait_avg_s={window_data_wait / max(window_batches, 1):.2f} "
+                        f"forward_avg_s={window_forward / max(window_batches, 1):.2f} "
+                        f"backward_avg_s={window_backward / max(window_batches, 1):.2f} "
+                        f"optimizer_avg_s={window_optimizer / max(window_batches, 1):.2f} "
+                        f"avg_wall_batch_s={average_batch:.2f} "
+                        f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
+                        f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
+                        flush=True,
+                    )
+                    window_started = time.perf_counter()
+                    window_start_batch = index + 1
+                    window_batches = window_pairs = 0
+                    window_loss = window_data_wait = window_forward = 0.0
+                    window_backward = window_optimizer = 0.0
+                if stop_after_batch:
+                    break
             if pair_sum == 0:
                 raise ValueError("Training epoch has no groups containing at least two aligned pairs.")
-            validation = self.evaluate(validation_loader)
+            validation = self.evaluate(validation_loader, log_every_batches=log_every_batches)
             record = {
                 "epoch": epoch + 1, "global_step": self.global_step,
                 "learning_rate": self.optimizer.param_groups[0]["lr"],
@@ -381,7 +604,12 @@ class MultimodalAlignmentTrainer:
             history.append(record)
             with metrics_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
-            self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1)
+            improved = validation["loss"] < self.best_validation_loss
+            if improved:
+                self.best_validation_loss = float(validation["loss"])
+            self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1, next_batch_index=0)
+            if improved:
+                self.save_checkpoint(out_dir / "best.pt", next_epoch=epoch + 1, next_batch_index=0)
             if max_steps is not None and self.global_step >= max_steps:
                 break
         return history
