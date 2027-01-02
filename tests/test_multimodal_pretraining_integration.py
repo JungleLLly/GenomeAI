@@ -132,6 +132,10 @@ def make_config(alignment_path, record_paths, output_dir, *, epochs=1):
         num_workers=0,
         pin_memory=False,
         projection_dim=4,
+        fusion_dim=8,
+        fusion_num_layers=1,
+        fusion_num_heads=2,
+        fusion_dropout=0.0,
         learning_rate=1e-3,
         scheduler="constant",
         precision="fp32",
@@ -186,6 +190,7 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
                 self.assertTrue(checkpoint.is_file())
                 saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
                 self.assertEqual(set(saved["encoder_states"]), set(_MODALITIES))
+                self.assertIsNotNone(saved["fusion_state"])
                 self.assertEqual(saved["next_epoch"], 1)
 
                 resumed_encoders, _ = make_encoders()

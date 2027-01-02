@@ -75,6 +75,12 @@ class MultimodalAlignmentTrainer:
             raise ValueError("CUDA device does not support bf16.")
         self.dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": None}[self.precision]
 
+        self.fusion_model = alignment_encoder.fusion
+        if self.fusion_model is not None and not isinstance(self.fusion_model, nn.Module):
+            raise TypeError("alignment_encoder.fusion must be a torch.nn.Module.")
+        if self.fusion_model is not None:
+            self.fusion_model.to(self.device)
+
         self.encoder_models: dict[str, nn.Module] = {}
         for modality, adapter in alignment_encoder.encoders.items():
             model = getattr(adapter, "model", None)
@@ -85,7 +91,11 @@ class MultimodalAlignmentTrainer:
         self.objective.to(self.device)
 
         params, seen = [], set()
-        for module in [*self.encoder_models.values(), self.objective]:
+        trainable_modules = [*self.encoder_models.values()]
+        if self.fusion_model is not None:
+            trainable_modules.append(self.fusion_model)
+        trainable_modules.append(self.objective)
+        for module in trainable_modules:
             for p in module.parameters():
                 if p.requires_grad and id(p) not in seen:
                     params.append(p)
@@ -108,7 +118,11 @@ class MultimodalAlignmentTrainer:
             torch.cuda.manual_seed_all(self.config.seed)
 
     def _modules(self):
-        return [*self.encoder_models.values(), self.objective]
+        modules = [*self.encoder_models.values()]
+        if self.fusion_model is not None:
+            modules.append(self.fusion_model)
+        modules.append(self.objective)
+        return modules
 
     def _mode(self, training):
         for module in self._modules():
@@ -192,6 +206,9 @@ class MultimodalAlignmentTrainer:
             "next_epoch": next_epoch,
             "encoder_states": {k: m.state_dict() for k, m in self.encoder_models.items()},
             "objective_state": self.objective.state_dict(),
+            "fusion_state": (
+                self.fusion_model.state_dict() if self.fusion_model is not None else None
+            ),
             "optimizer_state": self.optimizer.state_dict(),
             "scheduler_state": self.scheduler.state_dict(),
             "scaler_state": self.scaler.state_dict(),
@@ -214,6 +231,13 @@ class MultimodalAlignmentTrainer:
             raise RuntimeError("Build scheduler before loading checkpoint.")
         for name, model in self.encoder_models.items():
             model.load_state_dict(payload["encoder_states"][name])
+        saved_fusion_state = payload.get("fusion_state")
+        if self.fusion_model is None and saved_fusion_state is not None:
+            raise ValueError("Checkpoint contains fusion weights but no fusion module is configured.")
+        if self.fusion_model is not None:
+            if saved_fusion_state is None:
+                raise ValueError("Checkpoint has no fusion weights for the configured fusion module.")
+            self.fusion_model.load_state_dict(saved_fusion_state)
         self.objective.load_state_dict(payload["objective_state"])
         self.optimizer.load_state_dict(payload["optimizer_state"])
         self.scheduler.load_state_dict(payload["scheduler_state"])
@@ -260,6 +284,8 @@ class MultimodalAlignmentTrainer:
                     if not encoded.groups:
                         continue
                     out = self.objective(encoded)
+                if not torch.isfinite(out.loss).all():
+                    raise FloatingPointError("Non-finite validation contrastive loss detected.")
                 n = sum(out.group_batch_sizes.values())
                 weighted_loss += float(out.loss.float().item()) * n
                 pairs += n
@@ -312,6 +338,8 @@ class MultimodalAlignmentTrainer:
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
                 if loss is not None:
+                    if not torch.isfinite(loss).all():
+                        raise FloatingPointError("Non-finite training contrastive loss detected.")
                     n = sum(p.source.pooled_embedding.shape[0] for p in encoded.groups.values())
                     self.scaler.scale(loss * n).backward()
                     accumulated_pairs += n
@@ -325,7 +353,11 @@ class MultimodalAlignmentTrainer:
                     for parameter in self.parameters:
                         if parameter.grad is not None:
                             parameter.grad.div_(accumulated_pairs)
-                    torch.nn.utils.clip_grad_norm_(self.parameters, self.config.max_grad_norm)
+                    grad_norm = torch.nn.utils.clip_grad_norm_(
+                        self.parameters, self.config.max_grad_norm
+                    )
+                    if not torch.isfinite(grad_norm).all():
+                        raise FloatingPointError("Non-finite gradient norm detected before optimizer step.")
                     self.scaler.step(self.optimizer)
                     self.scaler.update()
                     self.optimizer.zero_grad(set_to_none=True)

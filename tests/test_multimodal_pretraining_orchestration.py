@@ -43,6 +43,14 @@ class MultimodalPretrainingConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config(input_dims={"dna": 256, "rna": 256, "protein": 256, "text": -1})
 
+    def test_pairwise_fusion_configuration(self):
+        cfg = config(fusion_dim=128, fusion_num_layers=1, fusion_num_heads=4)
+        self.assertEqual(cfg.fusion_dim, 128)
+        with self.assertRaises(ValueError):
+            config(fusion_dim=127, fusion_num_heads=8)
+        with self.assertRaises(ValueError):
+            config(fusion_dim=128, fusion_dropout=1.0)
+
     def test_rejects_invalid_execution_settings(self):
         with self.assertRaises(ValueError):
             config(precision="int8")
