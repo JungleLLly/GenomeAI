@@ -86,6 +86,37 @@ class RawFusionDatasetTests(unittest.TestCase):
         self.assertEqual(text_row["attributes"]["pmids"], ["12345"])
         self.assertEqual(text_row["source"], "NCBI Gene gene_summary")
 
+    def test_excludes_proteins_with_stop_symbols_and_their_alignment_pairs(self):
+        write_gzip(
+            self.files["protein"],
+            ">ENSP00000000001.1|ENST00000000001.1|ENSG00000000001.1|OTTO|OTTT|GENE-201|GENE|1\nM*\n",
+        )
+
+        report = build(self.root, self.output)
+
+        self.assertEqual(report["record_counts"], {"dna": 1, "rna": 1, "protein": 0, "text": 1})
+        self.assertEqual(report["pair_counts"], {
+            "dna_rna_pairs": 1, "rna_protein_pairs": 0, "rna_text_pairs": 1
+        })
+        self.assertEqual(report["quality"]["protein_records_excluded_contains_stop_symbol"], 1)
+        self.assertEqual(report["quality"]["excluded_protein_records"], [{
+            "protein_id": "ENSP00000000001",
+            "transcript_id": "ENST00000000001",
+            "gene_id": "1",
+            "reason": "contains_stop_symbol",
+            "stop_symbol_count": 1,
+        }])
+        self.assertEqual((self.output / "protein.jsonl").read_text(encoding="utf-8"), "")
+        pairs = [
+            json.loads(line)
+            for line in (self.output / "alignment.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertEqual(len(pairs), 2)
+        self.assertEqual(
+            {item["pair"]["relation_type"] for item in pairs},
+            {"genomic_exon_sequence_to_transcript", "gene_summary_association"},
+        )
+
     def test_missing_raw_source_fails_closed(self):
         self.files["gene_summary"].unlink()
         with self.assertRaises(FileNotFoundError):
