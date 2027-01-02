@@ -60,7 +60,7 @@ def load_sequence_checkpoint(modality: str, path: Path, config_cls: Any, model_c
     model.to(device)
     info = {
         "path": str(path.resolve()), "sha256": sha256_file(path),
-        "global_step": payload.get("global_step", payload.get("completed_step")),
+        "global_step": payload.get("global_step", payload.get("completed_step", payload.get("step", payload.get("training_state", {}).get("global_step") if isinstance(payload.get("training_state"), dict) else None))),
         "model_config": config.to_dict(), "strict_load": True,
     }
     del payload
@@ -238,7 +238,7 @@ def main():
         device=args.device, seed=args.seed, epochs=args.epochs, max_steps=args.max_steps,
         save_every_steps=args.save_every_steps, freeze_encoders=freeze,
     )
-    resolved = {**config.__dict__, "pretrained_manifest": manifest}
+    resolved = {**config.__dict__}
     config_path = run_dir / "run_config.json"
     if args.resume and config_path.is_file():
         previous = json.loads(config_path.read_text(encoding="utf-8"))
