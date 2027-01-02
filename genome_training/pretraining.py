@@ -88,7 +88,7 @@ class MultimodalPretrainingConfig:
             raise ValueError("save_every_steps cannot be negative.")
         if not isinstance(self.freeze_encoders, bool):
             raise TypeError("freeze_encoders must be a boolean.")
-        if isinstance(self.log_every_batches, bool) or self.log_every_batches <= 0:
+        if isinstance(self.log_every_batches, bool) or not isinstance(self.log_every_batches, int) or self.log_every_batches <= 0:
             raise ValueError("log_every_batches must be a positive integer.")
         if self.singleton_policy not in {"error", "drop"}:
             raise ValueError("singleton_policy must be 'error' or 'drop'.")
