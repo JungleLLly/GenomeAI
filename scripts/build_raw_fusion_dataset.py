@@ -350,7 +350,13 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
             emit(handles["dna"], sequence_record(dna_id, "dna",
                 {"entity_type": "transcript", "entity_id": tx_entity, "gene_id": geneid,
                  "gene_name": gene_name, "transcript_id": tx},
-                dna_seq, split, files["genome"].name, {"ensembl_gene_id": ensg, "transcript_id": tx}))
+                dna_seq, split, files["genome"].name, {
+                    "ensembl_gene_id": ensg, "transcript_id": tx,
+                    "chromosome": chrom, "strand": strand,
+                    "genomic_exons_0based_halfopen": [
+                        {"start": start, "end": end} for _, start, end, _ in ordered
+                    ],
+                }))
             emit(handles["rna"], sequence_record(rna_id, "rna",
                 {"entity_type": "transcript", "entity_id": tx_entity, "gene_id": geneid,
                  "gene_name": gene_name, "transcript_id": tx},
