@@ -316,6 +316,10 @@ class MultimodalAlignmentTrainer:
         window_batches = window_pairs = 0
         window_loss = window_data_wait = window_forward = 0.0
         window_start_batch = 1
+        print(
+            f"[validation] started batches={total_batches} log_every_batches={log_interval}",
+            flush=True,
+        )
         with torch.no_grad():
             iterator = iter(loader)
             batch_index = 0
@@ -453,6 +457,11 @@ class MultimodalAlignmentTrainer:
             window_loss = window_data_wait = window_forward = 0.0
             window_backward = window_optimizer = 0.0
             window_start_batch = resume_batch_index + 1
+            print(
+                f"[train] epoch={epoch + 1}/{epochs} started "
+                f"batches={batches} log_every_batches={log_interval}",
+                flush=True,
+            )
             while index < batches:
                 if verbose:
                     print(
