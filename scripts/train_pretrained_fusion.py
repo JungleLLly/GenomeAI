@@ -177,6 +177,10 @@ def parse_args():
     p.add_argument("--epochs", type=int, default=1000)
     p.add_argument("--max-steps", type=int, default=10000)
     p.add_argument("--save-every-steps", type=int, default=250)
+    p.add_argument(
+        "--log-every-batches", type=int, default=100,
+        help="Print one progress summary every N train/validation batches; use 1 for detailed per-batch logs.",
+    )
     p.add_argument("--scheduler", choices=("cosine", "linear", "constant"), default="cosine")
     p.add_argument("--precision", choices=("auto", "bf16", "fp16", "fp32"), default="auto")
     p.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
@@ -188,8 +192,8 @@ def main():
     args = parse_args()
     if min(args.batch_size, args.validation_batch_size) < 2:
         raise ValueError("Contrastive train and validation batch sizes must be >= 2.")
-    if min(args.grad_accumulation_steps, args.epochs, args.max_steps, args.save_every_steps) < 1:
-        raise ValueError("Accumulation, epochs, max steps and save interval must be positive.")
+    if min(args.grad_accumulation_steps, args.epochs, args.max_steps, args.save_every_steps, args.log_every_batches) < 1:
+        raise ValueError("Accumulation, epochs, max steps, save interval and log interval must be positive.")
     if args.fusion_dim < 1 or args.fusion_heads < 1 or args.fusion_dim % args.fusion_heads:
         raise ValueError("Fusion dimension must be divisible by a positive number of heads.")
     device = torch.device("cuda" if args.device == "auto" and torch.cuda.is_available() else "cpu") if args.device == "auto" else torch.device(args.device)
@@ -237,6 +241,7 @@ def main():
         warmup_steps=args.warmup_steps, scheduler=args.scheduler, precision=args.precision,
         device=args.device, seed=args.seed, epochs=args.epochs, max_steps=args.max_steps,
         save_every_steps=args.save_every_steps, freeze_encoders=freeze,
+        log_every_batches=args.log_every_batches,
     )
     resolved = {**config.__dict__}
     config_path = run_dir / "run_config.json"
