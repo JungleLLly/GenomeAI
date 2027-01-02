@@ -328,6 +328,10 @@ class MultimodalAlignmentTrainer:
                     f"data_wait_s={data_wait_s:.2f}", flush=True,
                 )
                 batch_started = time.perf_counter()
+                print(
+                    f"[validation] batch={batch_index}/{total_batches} forward_started",
+                    flush=True,
+                )
                 forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
@@ -433,6 +437,10 @@ class MultimodalAlignmentTrainer:
                 if index - 1 < resume_batch_index:
                     continue
                 batch_pairs = 0
+                print(
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} forward_started",
+                    flush=True,
+                )
                 forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
