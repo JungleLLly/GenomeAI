@@ -17,6 +17,7 @@ Required sources:
 - A DNA/RNA pair is emitted only when the reconstructed exon sequence exactly matches the normalized transcript sequence after converting RNA U back to DNA T for comparison.
 - RNA sequence length and SHA256 metadata are calculated from the normalized A/C/G/U/N sequence; raw source files are never modified.
 - RNA/protein pairs require a shared transcript accession in the GENCODE protein FASTA header.
+- Protein FASTA records containing the stop-symbol character `*` are excluded from `protein.jsonl`; their corresponding RNA-to-protein alignment examples are also omitted so no dangling protein references remain. The associated DNA, RNA, and text records and their valid alignment examples are retained. The manifest records the excluded protein and transcript IDs, GeneID, exclusion reason, and number of stop symbols.
 - RNA/text pairs require an unambiguous NCBI GeneID mapping and a non-empty NCBI Gene summary.
 - gene2pubmed PMIDs are stored as provenance metadata. They are not represented as abstracts. PubMed abstract acquisition is a separate data-ingestion step and must not be fabricated from PMID identifiers.
 
