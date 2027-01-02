@@ -56,13 +56,11 @@ def _token_ids(tokenizer: Any, text: str, modality: str) -> list[int]:
     return result
 
 
-class AlignmentPairDataset(Dataset):
-    """Lazy JSONL-backed dataset that tokenizes evidence-backed alignment pairs.
+class AlignmentDatasetIndex:
+    """One-pass index shared by the train and validation datasets.
 
-    Alignment metadata is read from the Phase 3.6.2 JSONL contract. Source
-    records must use the unified SequenceRecord or BioTextRecord JSON schema.
-    Only records referenced by the selected split are indexed; record payloads
-    are read lazily when an item is requested.
+    Only the requested splits are retained. The test split is deliberately
+    excluded by the pretraining orchestrator.
     """
 
     def __init__(
@@ -70,61 +68,81 @@ class AlignmentPairDataset(Dataset):
         alignment_jsonl: str | Path,
         *,
         record_paths: Mapping[Modality | str, str | Path],
-        tokenizers: Mapping[Modality | str, Any],
-        split: str = "train",
-        max_lengths: int | Mapping[Modality | str, int] = 1024,
+        splits: tuple[str, ...] = ("train", "validation"),
+        progress: bool = False,
+        progress_interval_bytes: int = 256 * 1024 * 1024,
     ) -> None:
-        # Initialize before validation so __del__ is safe if construction fails.
-        self._handles: dict[str, Any] = {}
         self.alignment_jsonl = Path(alignment_jsonl)
         if not self.alignment_jsonl.is_file():
             raise FileNotFoundError(self.alignment_jsonl)
-        if not isinstance(split, str) or not split.strip():
-            raise ValueError("split must be a non-empty string.")
-        self.split = split
-
+        if not splits or any(not isinstance(value, str) or not value.strip() for value in splits):
+            raise ValueError("splits must contain non-empty split names.")
+        if len(set(splits)) != len(splits):
+            raise ValueError("splits must not contain duplicates.")
+        if progress_interval_bytes <= 0:
+            raise ValueError("progress_interval_bytes must be positive.")
+        self.splits = tuple(splits)
         self.record_paths = {
             key: Path(value)
             for key, value in _normalize_mapping(record_paths, "record_paths").items()
         }
-        self.tokenizers = _normalize_mapping(tokenizers, "tokenizers")
-        if isinstance(max_lengths, int):
-            if max_lengths <= 0:
-                raise ValueError("max_lengths must be positive.")
-            self.max_lengths = {key: max_lengths for key in self.record_paths}
-        else:
-            self.max_lengths = _normalize_mapping(max_lengths, "max_lengths")
-            for key, value in self.max_lengths.items():
-                if not isinstance(value, int) or value <= 0:
-                    raise ValueError(f"max_lengths[{key!r}] must be a positive integer.")
-
-        self.pad_token_ids: dict[str, int] = {}
-        for modality, tokenizer in self.tokenizers.items():
-            pad_id = getattr(tokenizer, "PAD_ID", getattr(tokenizer, "pad_token_id", 0))
-            if isinstance(pad_id, bool) or not isinstance(pad_id, int) or pad_id < 0:
-                raise ValueError(f"Tokenizer for {modality} has an invalid padding token ID.")
-            self.pad_token_ids[modality] = pad_id
-
-        self.samples: list[dict[str, Any]] = []
+        self.samples_by_split: dict[str, list[dict[str, Any]]] = {
+            split: [] for split in self.splits
+        }
         required_record_ids: dict[str, set[str]] = defaultdict(set)
-        seen_example_ids: set[str] = set()
-        with self.alignment_jsonl.open("r", encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
+        required_record_splits: dict[str, dict[str, set[str]]] = defaultdict(
+            lambda: defaultdict(set)
+        )
+        seen_by_split: dict[str, set[str]] = {split: set() for split in self.splits}
+        self.scan_counts = {"alignment": 0, **{key: 0 for key in self.record_paths}}
+
+        def report(path: Path, label: str, bytes_read: int, total: int, next_report: int) -> int:
+            if progress and (bytes_read >= next_report or bytes_read >= total):
+                percent = 100.0 if total == 0 else min(100.0, bytes_read * 100.0 / total)
+                print(
+                    f"[alignment-index] {label}: {bytes_read:,}/{total:,} bytes "
+                    f"({percent:.1f}%)",
+                    flush=True,
+                )
+                while next_report <= bytes_read:
+                    next_report += progress_interval_bytes
+            return next_report
+
+        alignment_size = self.alignment_jsonl.stat().st_size
+        if progress:
+            print(
+                f"[alignment-index] scanning alignment metadata: {self.alignment_jsonl} "
+                f"({alignment_size:,} bytes)",
+                flush=True,
+            )
+        with self.alignment_jsonl.open("rb") as handle:
+            next_report = progress_interval_bytes
+            line_number = 0
+            while True:
+                line = handle.readline()
+                if not line:
+                    break
+                line_number += 1
+                next_report = report(
+                    self.alignment_jsonl, "alignment", handle.tell(),
+                    alignment_size, next_report,
+                )
                 if not line.strip():
                     continue
                 try:
                     item = json.loads(line)
-                except json.JSONDecodeError as exc:
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
                     raise ValueError(
                         f"Invalid alignment JSONL at line {line_number}."
                     ) from exc
-                if item.get("split") != self.split:
+                split = item.get("split")
+                if split not in self.samples_by_split:
                     continue
                 example_id = item.get("example_id")
                 pair = item.get("pair")
                 if not isinstance(example_id, str) or not example_id:
                     raise ValueError(f"Alignment line {line_number} has no example_id.")
-                if example_id in seen_example_ids:
+                if example_id in seen_by_split[split]:
                     raise ValueError(f"Duplicate alignment example_id: {example_id}")
                 if not isinstance(pair, dict):
                     raise ValueError(f"Alignment example '{example_id}' has no pair object.")
@@ -136,56 +154,80 @@ class AlignmentPairDataset(Dataset):
                     raise ValueError(f"Alignment example '{example_id}' has invalid source_record_id.")
                 if not isinstance(target_id, str) or not target_id:
                     raise ValueError(f"Alignment example '{example_id}' has invalid target_record_id.")
-                for modality in (source_modality, target_modality):
+                for modality, record_id in (
+                    (source_modality, source_id), (target_modality, target_id)
+                ):
                     if modality not in self.record_paths:
                         raise ValueError(f"No record path configured for modality '{modality}'.")
-                    if modality not in self.tokenizers:
-                        raise ValueError(f"No tokenizer configured for modality '{modality}'.")
-                    if modality not in self.max_lengths:
-                        raise ValueError(f"No max length configured for modality '{modality}'.")
-                required_record_ids[source_modality].add(source_id)
-                required_record_ids[target_modality].add(target_id)
-                seen_example_ids.add(example_id)
-                self.samples.append({
+                    required_record_ids[modality].add(record_id)
+                    required_record_splits[modality][record_id].add(split)
+                seen_by_split[split].add(example_id)
+                self.samples_by_split[split].append({
                     "example_id": example_id,
                     "pair": pair,
                     "source_modality": source_modality,
                     "target_modality": target_modality,
                 })
+        self.scan_counts["alignment"] = 1
+        for split, samples in self.samples_by_split.items():
+            if not samples:
+                raise ValueError(f"No alignment examples found for split '{split}'.")
 
-        if not self.samples:
-            raise ValueError(f"No alignment examples found for split '{self.split}'.")
-
-        self._record_offsets: dict[str, dict[str, int]] = {}
+        self.record_offsets: dict[str, dict[str, int]] = {}
         for modality, path in self.record_paths.items():
-            if not path.is_file():
-                if required_record_ids.get(modality):
-                    raise FileNotFoundError(path)
-                self._record_offsets[modality] = {}
-                continue
             wanted = required_record_ids.get(modality, set())
+            if not path.is_file():
+                if wanted:
+                    raise FileNotFoundError(path)
+                self.record_offsets[modality] = {}
+                continue
+            conflicting = {
+                record_id: splits_for_id
+                for record_id, splits_for_id in required_record_splits.get(modality, {}).items()
+                if len(splits_for_id) > 1
+            }
+            if conflicting:
+                record_id = next(iter(conflicting))
+                raise ValueError(
+                    f"Record '{record_id}' is referenced across splits "
+                    f"{sorted(conflicting[record_id])}."
+                )
             offsets: dict[str, int] = {}
+            total = path.stat().st_size
+            if progress:
+                print(
+                    f"[alignment-index] scanning {modality}: {path} ({total:,} bytes)",
+                    flush=True,
+                )
             with path.open("rb") as handle:
+                next_report = progress_interval_bytes
                 while True:
                     offset = handle.tell()
                     line = handle.readline()
                     if not line:
                         break
+                    next_report = report(
+                        path, modality, handle.tell(), total, next_report,
+                    )
                     if not line.strip():
                         continue
-                    record = json.loads(line)
+                    try:
+                        record = json.loads(line)
+                    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                        raise ValueError(
+                            f"Invalid {modality} JSONL record near byte offset {offset} in {path}."
+                        ) from exc
                     record_id = record.get("record_id")
                     if record_id not in wanted:
                         continue
                     if record_id in offsets:
-                        raise ValueError(
-                            f"Duplicate record_id '{record_id}' in {path}."
-                        )
+                        raise ValueError(f"Duplicate record_id '{record_id}' in {path}.")
+                    expected_split = next(iter(required_record_splits[modality][record_id]))
                     record_split = record.get("split")
-                    if record_split is not None and record_split != self.split:
+                    if record_split is not None and record_split != expected_split:
                         raise ValueError(
                             f"Record '{record_id}' belongs to split '{record_split}', "
-                            f"but alignment dataset split is '{self.split}'."
+                            f"but alignment dataset split is '{expected_split}'."
                         )
                     if modality != Modality.TEXT.value:
                         actual_modality = Modality(record.get("modality")).value
@@ -201,7 +243,74 @@ class AlignmentPairDataset(Dataset):
                     f"{len(missing)} {modality} record(s) referenced by alignment "
                     f"examples are missing from {path}: {preview}"
                 )
-            self._record_offsets[modality] = offsets
+            self.record_offsets[modality] = offsets
+            self.scan_counts[modality] = 1
+        if progress:
+            print(
+                "[alignment-index] complete: "
+                + ", ".join(f"{name} scans={count}" for name, count in self.scan_counts.items()),
+                flush=True,
+            )
+
+
+class AlignmentPairDataset(Dataset):
+    """Lazy JSONL-backed dataset that tokenizes evidence-backed alignment pairs.
+
+    A prebuilt AlignmentDatasetIndex may be shared by train and validation
+    datasets so large source files are scanned only once per training run.
+    Record payloads remain lazily read from their original JSONL files.
+    """
+
+    def __init__(
+        self,
+        alignment_jsonl: str | Path,
+        *,
+        record_paths: Mapping[Modality | str, str | Path],
+        tokenizers: Mapping[Modality | str, Any],
+        split: str = "train",
+        max_lengths: int | Mapping[Modality | str, int] = 1024,
+        index: AlignmentDatasetIndex | None = None,
+    ) -> None:
+        self._handles: dict[str, Any] = {}
+        self.alignment_jsonl = Path(alignment_jsonl)
+        if not isinstance(split, str) or not split.strip():
+            raise ValueError("split must be a non-empty string.")
+        self.split = split
+        self.record_paths = {
+            key: Path(value)
+            for key, value in _normalize_mapping(record_paths, "record_paths").items()
+        }
+        self.tokenizers = _normalize_mapping(tokenizers, "tokenizers")
+        if isinstance(max_lengths, int):
+            if max_lengths <= 0:
+                raise ValueError("max_lengths must be positive.")
+            self.max_lengths = {key: max_lengths for key in self.record_paths}
+        else:
+            self.max_lengths = _normalize_mapping(max_lengths, "max_lengths")
+            for key, value in self.max_lengths.items():
+                if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                    raise ValueError(f"max_lengths[{key!r}] must be a positive integer.")
+
+        self.pad_token_ids: dict[str, int] = {}
+        for modality, tokenizer in self.tokenizers.items():
+            pad_id = getattr(tokenizer, "PAD_ID", getattr(tokenizer, "pad_token_id", 0))
+            if isinstance(pad_id, bool) or not isinstance(pad_id, int) or pad_id < 0:
+                raise ValueError(f"Tokenizer for {modality} has an invalid padding token ID.")
+            self.pad_token_ids[modality] = pad_id
+
+        self.index = index or AlignmentDatasetIndex(
+            self.alignment_jsonl,
+            record_paths=self.record_paths,
+            splits=(self.split,),
+        )
+        if self.index.alignment_jsonl.resolve() != self.alignment_jsonl.resolve():
+            raise ValueError("Shared alignment index points to a different alignment JSONL.")
+        if self.index.record_paths != self.record_paths:
+            raise ValueError("Shared alignment index record paths do not match this dataset.")
+        self.samples = list(self.index.samples_by_split.get(self.split, ()))
+        if not self.samples:
+            raise ValueError(f"No alignment examples found for split '{self.split}'.")
+        self._record_offsets = self.index.record_offsets
 
     def __len__(self) -> int:
         return len(self.samples)
