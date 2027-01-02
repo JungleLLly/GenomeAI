@@ -29,6 +29,7 @@ class AlignmentTrainingConfig:
     device: str = "auto"
     seed: int = 42
     freeze_encoders: bool = False
+    log_every_batches: int = 100
 
     def __post_init__(self):
         if self.learning_rate <= 0 or self.weight_decay < 0:
@@ -45,6 +46,8 @@ class AlignmentTrainingConfig:
             raise ValueError("device must be auto, cuda, or cpu.")
         if not isinstance(self.freeze_encoders, bool):
             raise TypeError("freeze_encoders must be a boolean.")
+        if isinstance(self.log_every_batches, bool) or self.log_every_batches <= 0:
+            raise ValueError("log_every_batches must be a positive integer.")
 
 
 class MultimodalAlignmentTrainer:
@@ -308,14 +311,21 @@ class MultimodalAlignmentTrainer:
         metric_batches = 0
         total_batches = len(loader)
         validation_started = time.perf_counter()
+        log_interval = self.config.log_every_batches
+        verbose = log_interval == 1
+        window_started = time.perf_counter()
+        window_batches = window_pairs = 0
+        window_loss = window_data_wait = window_forward = 0.0
+        window_start_batch = 1
         with torch.no_grad():
             iterator = iter(loader)
             batch_index = 0
             while batch_index < total_batches:
-                print(
-                    f"[validation] batch={batch_index + 1}/{total_batches} waiting_for_batch",
-                    flush=True,
-                )
+                if verbose:
+                    print(
+                        f"[validation] batch={batch_index + 1}/{total_batches} waiting_for_batch",
+                        flush=True,
+                    )
                 data_started = time.perf_counter()
                 try:
                     raw = next(iterator)
@@ -323,34 +333,34 @@ class MultimodalAlignmentTrainer:
                     break
                 batch_index += 1
                 data_wait_s = time.perf_counter() - data_started
-                print(
-                    f"[validation] batch={batch_index}/{total_batches} data_ready "
-                    f"data_wait_s={data_wait_s:.2f}", flush=True,
-                )
-                batch_started = time.perf_counter()
-                print(
-                    f"[validation] batch={batch_index}/{total_batches} forward_started",
-                    flush=True,
-                )
+                if verbose:
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} data_ready "
+                        f"data_wait_s={data_wait_s:.2f}", flush=True,
+                    )
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} forward_started",
+                        flush=True,
+                    )
                 forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                 self._sync_device()
                 forward_s = time.perf_counter() - forward_started
-                print(
-                    f"[validation] batch={batch_index}/{total_batches} forward_completed "
-                    f"forward_s={forward_s:.2f}", flush=True,
-                )
-                with self._autocast():
-                    if not encoded.groups:
+                if verbose:
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} forward_completed "
+                        f"forward_s={forward_s:.2f}", flush=True,
+                    )
+                if not encoded.groups:
+                    if verbose:
                         print(
                             f"[validation] batch={batch_index}/{total_batches} skipped=no_usable_pairs "
-                            f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
-                            f"batch_s={time.perf_counter() - batch_started:.2f} "
-                            f"elapsed_s={time.perf_counter() - validation_started:.1f}",
+                            f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f}",
                             flush=True,
                         )
-                        continue
+                    continue
+                with self._autocast():
                     out = self.objective(encoded)
                 self._sync_device()
                 if not torch.isfinite(out.loss).all():
@@ -362,15 +372,33 @@ class MultimodalAlignmentTrainer:
                 for name, value in self._metrics(encoded).items():
                     metric_totals[name] += value
                 metric_batches += 1
-                elapsed = time.perf_counter() - validation_started
-                print(
-                    f"[validation] batch={batch_index}/{total_batches} "
-                    f"loss={batch_loss:.6f} pairs={n} "
-                    f"batch_s={time.perf_counter() - batch_started:.2f} "
-                    f"elapsed_s={elapsed:.1f} "
-                    f"avg_batch_s={elapsed / batch_index:.2f}{self._cuda_memory()}",
-                    flush=True,
-                )
+                window_batches += 1
+                window_pairs += n
+                window_loss += batch_loss * n
+                window_data_wait += data_wait_s
+                window_forward += forward_s
+
+                if batch_index % log_interval == 0 or batch_index == total_batches:
+                    now = time.perf_counter()
+                    elapsed = now - validation_started
+                    window_elapsed = now - window_started
+                    avg_batch_s = window_elapsed / max(window_batches, 1)
+                    eta_seconds = avg_batch_s * max(total_batches - batch_index, 0)
+                    print(
+                        f"[validation] batch={batch_index}/{total_batches} "
+                        f"progress={100.0 * batch_index / max(total_batches, 1):.1f}% "
+                        f"window={window_start_batch}-{batch_index} "
+                        f"loss={window_loss / max(window_pairs, 1):.6f} pairs={window_pairs} "
+                        f"data_wait_avg_s={window_data_wait / max(window_batches, 1):.2f} "
+                        f"forward_avg_s={window_forward / max(window_batches, 1):.2f} "
+                        f"avg_batch_s={avg_batch_s:.2f} elapsed_s={elapsed:.1f} "
+                        f"eta_s={eta_seconds:.1f}{self._cuda_memory()}",
+                        flush=True,
+                    )
+                    window_started = time.perf_counter()
+                    window_start_batch = batch_index + 1
+                    window_batches = window_pairs = 0
+                    window_loss = window_data_wait = window_forward = 0.0
         if not pairs:
             raise ValueError("Validation has no directed groups containing at least two pairs.")
         return {
@@ -417,11 +445,19 @@ class MultimodalAlignmentTrainer:
             accumulated_pairs = 0
             train_iterator = iter(train_loader)
             index = 0
+            log_interval = self.config.log_every_batches
+            verbose = log_interval == 1
+            window_started = time.perf_counter()
+            window_batches = window_pairs = 0
+            window_loss = window_data_wait = window_forward = 0.0
+            window_backward = window_optimizer = 0.0
+            window_start_batch = resume_batch_index + 1
             while index < batches:
-                print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
-                    "waiting_for_batch", flush=True,
-                )
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
+                        "waiting_for_batch", flush=True,
+                    )
                 data_started = time.perf_counter()
                 try:
                     raw = next(train_iterator)
@@ -429,18 +465,20 @@ class MultimodalAlignmentTrainer:
                     break
                 index += 1
                 data_wait_s = time.perf_counter() - data_started
-                print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
-                    f"data_ready data_wait_s={data_wait_s:.2f}", flush=True,
-                )
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                        f"data_ready data_wait_s={data_wait_s:.2f}", flush=True,
+                    )
                 batch_started = time.perf_counter()
                 if index - 1 < resume_batch_index:
                     continue
                 batch_pairs = 0
-                print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} forward_started",
-                    flush=True,
-                )
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} forward_started",
+                        flush=True,
+                    )
                 forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
@@ -499,25 +537,41 @@ class MultimodalAlignmentTrainer:
 
                 if loss is None:
                     backward_s = 0.0
-                batch_elapsed = time.perf_counter() - batch_started
-                epoch_elapsed = time.perf_counter() - epoch_started
-                processed_batches = index - resume_batch_index
-                average_batch = epoch_elapsed / max(processed_batches, 1)
-                remaining_batches = max(batches - index, 0)
-                eta_seconds = average_batch * remaining_batches
                 batch_loss_value = float(loss.detach().float().item()) if loss is not None else float("nan")
-                print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
-                    f"optimizer_step={self.global_step} "
-                    f"loss={batch_loss_value:.6f} pairs={batch_pairs} "
-                    f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
-                    f"backward_s={backward_s:.2f} optimizer_s={optimizer_s:.2f} "
-                    f"batch_compute_s={batch_elapsed:.2f} "
-                    f"avg_wall_batch_s={average_batch:.2f} "
-                    f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
-                    f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
-                    flush=True,
-                )
+                window_batches += 1
+                window_data_wait += data_wait_s
+                window_forward += forward_s
+                window_backward += backward_s
+                window_optimizer += optimizer_s
+                if loss is not None:
+                    window_pairs += batch_pairs
+                    window_loss += batch_loss_value * batch_pairs
+
+                if index % log_interval == 0 or index == batches or stop_after_batch:
+                    now = time.perf_counter()
+                    epoch_elapsed = now - epoch_started
+                    window_elapsed = now - window_started
+                    average_batch = window_elapsed / max(window_batches, 1)
+                    eta_seconds = average_batch * max(batches - index, 0)
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                        f"progress={100.0 * index / max(batches, 1):.1f}% "
+                        f"optimizer_step={self.global_step} window={window_start_batch}-{index} "
+                        f"loss={window_loss / max(window_pairs, 1):.6f} pairs={window_pairs} "
+                        f"data_wait_avg_s={window_data_wait / max(window_batches, 1):.2f} "
+                        f"forward_avg_s={window_forward / max(window_batches, 1):.2f} "
+                        f"backward_avg_s={window_backward / max(window_batches, 1):.2f} "
+                        f"optimizer_avg_s={window_optimizer / max(window_batches, 1):.2f} "
+                        f"avg_wall_batch_s={average_batch:.2f} "
+                        f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
+                        f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
+                        flush=True,
+                    )
+                    window_started = time.perf_counter()
+                    window_start_batch = index + 1
+                    window_batches = window_pairs = 0
+                    window_loss = window_data_wait = window_forward = 0.0
+                    window_backward = window_optimizer = 0.0
                 if stop_after_batch:
                     break
             if pair_sum == 0:
