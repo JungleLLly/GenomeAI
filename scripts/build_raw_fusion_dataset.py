@@ -370,7 +370,7 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
 
             if tx in protein:
                 protein_id, protein_seq = protein[tx]
-                p_record_id = f"protein:{protein_id}"
+                p_record_id = f"protein:{protein_id}:{tx}"
                 emit(handles["protein"], sequence_record(p_record_id, "protein",
                     {"entity_type": "protein", "entity_id": f"ensembl:protein:{protein_id}",
                      "gene_id": geneid, "gene_name": gene_name, "transcript_id": tx,
@@ -388,24 +388,23 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
                     "evidence": [evidence_protein], "qualifiers": {"gene_id": geneid}, "split": split}})
                 counts["rna_protein_pairs"] += 1
 
+            t_record_id = f"text:ncbi-gene:{geneid}"
+            pmids = gene_pmids.get(geneid, [])
             if geneid not in dna_seen_genes:
-                gene_name_for_text = gene_name
-                t_record_id = f"text:ncbi-gene:{geneid}"
-                pmids = gene_pmids.get(geneid, [])
-                emit(handles["text"], text_record(t_record_id, geneid, gene_name_for_text,
+                emit(handles["text"], text_record(t_record_id, geneid, gene_name,
                     summaries[geneid], pmids, split))
                 dna_seen_genes.add(geneid)
                 counts["text"] += 1
-                evidence_text = {"source_database": "NCBI Gene gene_summary", "source_record_id": geneid,
-                    "source_url": "https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene_summary.gz",
-                    "assertion": "NCBI Gene summary is keyed by the same numeric GeneID"}
-                emit(pair_handle, {"example_id": hashlib.sha256(f"rna-text|{tx}|{geneid}|{split}".encode()).hexdigest(),
-                    "split": split, "pair": {"source_record_id": rna_id, "source_modality": "rna",
-                    "target_record_id": t_record_id, "target_modality": "text",
-                    "relation_id": f"gene-text:{geneid}", "relation_type": "gene_summary_association",
-                    "evidence": [evidence_text], "qualifiers": {"gene_id": geneid, "pmid_count": len(pmids)},
-                    "split": split}})
-                counts["rna_text_pairs"] += 1
+            evidence_text = {"source_database": "NCBI Gene gene_summary", "source_record_id": geneid,
+                "source_url": "https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene_summary.gz",
+                "assertion": "NCBI Gene summary is keyed by the same numeric GeneID"}
+            emit(pair_handle, {"example_id": hashlib.sha256(f"rna-text|{tx}|{geneid}|{split}".encode()).hexdigest(),
+                "split": split, "pair": {"source_record_id": rna_id, "source_modality": "rna",
+                "target_record_id": t_record_id, "target_modality": "text",
+                "relation_id": f"gene-text:{geneid}", "relation_type": "gene_summary_association",
+                "evidence": [evidence_text], "qualifiers": {"gene_id": geneid, "pmid_count": len(pmids)},
+                "split": split}})
+            counts["rna_text_pairs"] += 1
 
         print("[5/7] Closing and atomically promoting JSONL outputs...")
     finally:
