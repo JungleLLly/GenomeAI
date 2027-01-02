@@ -118,6 +118,7 @@ class MultimodalAlignmentTrainer:
         self.global_step = 0
         self.start_epoch = 0
         self.resume_batch_index = 0
+        self.best_validation_loss = float("inf")
         random.seed(self.config.seed)
         torch.manual_seed(self.config.seed)
         if torch.cuda.is_available():
@@ -216,6 +217,7 @@ class MultimodalAlignmentTrainer:
             "global_step": self.global_step,
             "next_epoch": next_epoch,
             "next_batch_index": next_batch_index,
+            "best_validation_loss": self.best_validation_loss,
             "encoder_states": {k: m.state_dict() for k, m in self.encoder_models.items()},
             "objective_state": self.objective.state_dict(),
             "fusion_state": (
@@ -257,6 +259,7 @@ class MultimodalAlignmentTrainer:
         self.global_step = int(payload["global_step"])
         self.start_epoch = int(payload["next_epoch"])
         self.resume_batch_index = int(payload.get("next_batch_index", 0))
+        self.best_validation_loss = float(payload.get("best_validation_loss", float("inf")))
         self._restore_rng(payload["rng_state"])
 
     @torch.no_grad()
@@ -406,6 +409,9 @@ class MultimodalAlignmentTrainer:
             with metrics_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
             self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1, next_batch_index=0)
+            if validation["loss"] < self.best_validation_loss:
+                self.best_validation_loss = float(validation["loss"])
+                self.save_checkpoint(out_dir / "best.pt", next_epoch=epoch + 1, next_batch_index=0)
             if max_steps is not None and self.global_step >= max_steps:
                 break
         return history
