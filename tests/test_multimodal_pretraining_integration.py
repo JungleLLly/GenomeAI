@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import torch
@@ -193,11 +195,18 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
             first = None
             resumed = None
             try:
-                first = run_multimodal_pretraining(
-                    make_config(alignment_path, record_paths, output_dir),
-                    encoders=encoders,
-                    tokenizers=tokenizers,
-                )
+                progress_log = io.StringIO()
+                with redirect_stdout(progress_log):
+                    first = run_multimodal_pretraining(
+                        make_config(alignment_path, record_paths, output_dir),
+                        encoders=encoders,
+                        tokenizers=tokenizers,
+                    )
+                progress_text = progress_log.getvalue()
+                self.assertIn("[train] epoch=1/1 batch=1/4 waiting_for_batch", progress_text)
+                self.assertIn("[train] epoch=1/1 batch=4/4 optimizer_step=1", progress_text)
+                self.assertNotIn("[train] epoch=1/1 batch=5/4", progress_text)
+                self.assertNotIn("[validation] batch=5/4 waiting_for_batch", progress_text)
 
                 self.assertEqual(first.train_dataset.split, "train")
                 self.assertEqual(first.validation_dataset.split, "validation")
