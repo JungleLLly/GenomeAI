@@ -206,15 +206,22 @@ def run_multimodal_pretraining(
     trainer = MultimodalAlignmentTrainer(alignment_encoder, objective, config=training_config)
     output_dir = Path(config.output_dir)
     config.save_json(output_dir / "run_config.json")
-    history = trainer.fit(
-        train_loader,
-        validation_loader,
-        epochs=config.epochs,
-        checkpoint_dir=output_dir,
-        max_steps=config.max_steps,
-        save_every_steps=config.save_every_steps,
-        resume_from=resume_from,
-    )
+    try:
+        history = trainer.fit(
+            train_loader,
+            validation_loader,
+            epochs=config.epochs,
+            checkpoint_dir=output_dir,
+            max_steps=config.max_steps,
+            save_every_steps=config.save_every_steps,
+            resume_from=resume_from,
+        )
+    except BaseException:
+        # Lazy JSONL handles must be released even when tokenization or training
+        # fails; otherwise TemporaryDirectory cleanup fails on Windows.
+        train_dataset.close()
+        validation_dataset.close()
+        raise
     return MultimodalPretrainingRun(
         trainer=trainer,
         train_dataset=train_dataset,
