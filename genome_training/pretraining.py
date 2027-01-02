@@ -219,7 +219,6 @@ def run_multimodal_pretraining(
         device=config.device,
         seed=config.seed,
         freeze_encoders=config.freeze_encoders,
-        log_every_batches=config.log_every_batches,
     )
     trainer = MultimodalAlignmentTrainer(alignment_encoder, objective, config=training_config)
     output_dir = Path(config.output_dir)
@@ -233,6 +232,7 @@ def run_multimodal_pretraining(
             max_steps=config.max_steps,
             save_every_steps=config.save_every_steps,
             resume_from=resume_from,
+            log_every_batches=config.log_every_batches,
         )
     except BaseException:
         # Lazy JSONL handles must be released even when tokenization or training
