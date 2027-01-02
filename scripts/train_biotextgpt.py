@@ -25,6 +25,13 @@ from genome_training.logging import TrainingEventLogger
 from genome_training.state import TrainingState
 
 
+def mean_metric(total: float, count: int, metric_name: str = "metric") -> float:
+    """Return the arithmetic mean for an explicitly counted metric window."""
+    if count < 1:
+        raise ValueError(f"{metric_name} count must be positive.")
+    return total / count
+
+
 def set_seed(seed):
     random.seed(seed)
     torch.manual_seed(seed)
@@ -456,6 +463,9 @@ def main():
     optimizer.zero_grad(set_to_none=True)
     micro_step = 0
     running_loss = 0.0
+    running_micro_batches = 0
+    running_grad_norm = 0.0
+    running_optimizer_steps = 0
     while step < total_steps:
         for x, y in loader:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
@@ -473,13 +483,16 @@ def main():
             else:
                 loss.backward()
 
-            running_loss += float(loss.item()) * accum
+            running_loss += float(loss.item())
+            running_micro_batches += 1
             micro_step += 1
 
             if micro_step % accum == 0:
                 if use_fp16:
                     scaler.unscale_(optimizer)
-                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+                grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+                running_grad_norm += float(grad_norm.item())
+                running_optimizer_steps += 1
 
                 # Linear warmup followed by cosine decay.
                 warmup = train_cfg["warmup_steps"]
@@ -508,10 +521,32 @@ def main():
 
                 step += 1
                 if step % log_interval == 0 or step == 1:
-                    train_loss = running_loss / accum
-                    print(f"step={step} train_loss(avg_scaled_window)={train_loss:.4f} lr={lr:.2e}")
-                    event_logger.log("train", step=step, metrics={"loss": train_loss, "learning_rate": lr})
+                    train_loss = mean_metric(running_loss, running_micro_batches, "training loss")
+                    mean_grad_norm = mean_metric(
+                        running_grad_norm, running_optimizer_steps, "gradient norm"
+                    )
+                    print(
+                        f"step={step} train_loss(avg_window)={train_loss:.4f} "
+                        f"grad_norm(avg_window)={mean_grad_norm:.4f} lr={lr:.2e}"
+                    )
+                    event_logger.log(
+                        "train",
+                        step=step,
+                        metrics={
+                            "loss": train_loss,
+                            "gradient_norm": mean_grad_norm,
+                            "learning_rate": lr,
+                        },
+                        metadata={
+                            "micro_batches": running_micro_batches,
+                            "optimizer_steps": running_optimizer_steps,
+                            "loss_aggregation": "arithmetic_mean_of_micro_batch_losses",
+                        },
+                    )
                     running_loss = 0.0
+                    running_micro_batches = 0
+                    running_grad_norm = 0.0
+                    running_optimizer_steps = 0
 
                 if step % train_cfg["eval_interval"] == 0:
                     val_loss = evaluate()
