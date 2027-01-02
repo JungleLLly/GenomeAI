@@ -201,6 +201,12 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
 
                 self.assertEqual(first.train_dataset.split, "train")
                 self.assertEqual(first.validation_dataset.split, "validation")
+                self.assertIs(first.train_dataset.index, first.validation_dataset.index)
+                self.assertEqual(
+                    first.train_dataset.index.scan_counts,
+                    {"alignment": 1, "dna": 1, "rna": 1, "protein": 1, "text": 1},
+                )
+                self.assertNotIn("test", first.train_dataset.index.samples_by_split)
                 self.assertEqual(len(first.train_dataset), 8)
                 self.assertEqual(len(first.validation_dataset), 8)
                 train_ids = {row["example_id"] for row in first.train_dataset.samples}
