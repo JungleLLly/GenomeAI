@@ -27,6 +27,7 @@ class AlignmentTrainingConfig:
     precision: str = "auto"
     device: str = "auto"
     seed: int = 42
+    freeze_encoders: bool = False
 
     def __post_init__(self):
         if self.learning_rate <= 0 or self.weight_decay < 0:
@@ -41,6 +42,8 @@ class AlignmentTrainingConfig:
             raise ValueError("precision must be auto, bf16, fp16, or fp32.")
         if self.device not in {"auto", "cuda", "cpu"}:
             raise ValueError("device must be auto, cuda, or cpu.")
+        if not isinstance(self.freeze_encoders, bool):
+            raise TypeError("freeze_encoders must be a boolean.")
 
 
 class MultimodalAlignmentTrainer:
@@ -87,6 +90,8 @@ class MultimodalAlignmentTrainer:
             if not isinstance(model, nn.Module):
                 raise TypeError(f"{modality} adapter must wrap an nn.Module as .model.")
             model.to(self.device)
+            if self.config.freeze_encoders:
+                model.requires_grad_(False)
             self.encoder_models[modality] = model
         self.objective.to(self.device)
 
@@ -112,6 +117,7 @@ class MultimodalAlignmentTrainer:
         self.scheduler = None
         self.global_step = 0
         self.start_epoch = 0
+        self.resume_batch_index = 0
         random.seed(self.config.seed)
         torch.manual_seed(self.config.seed)
         if torch.cuda.is_available():
@@ -125,8 +131,13 @@ class MultimodalAlignmentTrainer:
         return modules
 
     def _mode(self, training):
-        for module in self._modules():
-            module.train(training)
+        # Frozen pretrained encoders stay in eval mode to disable dropout.
+        for module in self.encoder_models.values():
+            is_frozen = not any(parameter.requires_grad for parameter in module.parameters())
+            module.train(training and not is_frozen)
+        if self.fusion_model is not None:
+            self.fusion_model.train(training)
+        self.objective.train(training)
 
     def _autocast(self):
         if self.dtype is None:
@@ -194,7 +205,7 @@ class MultimodalAlignmentTrainer:
             except ImportError:
                 pass
 
-    def save_checkpoint(self, path, *, next_epoch):
+    def save_checkpoint(self, path, *, next_epoch, next_batch_index=0):
         if self.scheduler is None:
             raise RuntimeError("Build scheduler before saving.")
         path = Path(path)
@@ -204,6 +215,7 @@ class MultimodalAlignmentTrainer:
             "config": asdict(self.config),
             "global_step": self.global_step,
             "next_epoch": next_epoch,
+            "next_batch_index": next_batch_index,
             "encoder_states": {k: m.state_dict() for k, m in self.encoder_models.items()},
             "objective_state": self.objective.state_dict(),
             "fusion_state": (
@@ -244,6 +256,7 @@ class MultimodalAlignmentTrainer:
         self.scaler.load_state_dict(payload["scaler_state"])
         self.global_step = int(payload["global_step"])
         self.start_epoch = int(payload["next_epoch"])
+        self.resume_batch_index = int(payload.get("next_batch_index", 0))
         self._restore_rng(payload["rng_state"])
 
     @torch.no_grad()
@@ -325,6 +338,8 @@ class MultimodalAlignmentTrainer:
         metrics_file = out_dir / "metrics.jsonl"
         history = []
         for epoch in range(self.start_epoch, epochs):
+            resume_batch_index = self.resume_batch_index if epoch == self.start_epoch else 0
+            self.resume_batch_index = 0
             batch_sampler = getattr(train_loader, "batch_sampler", None)
             set_epoch = getattr(batch_sampler, "set_epoch", None)
             if callable(set_epoch):
@@ -334,6 +349,8 @@ class MultimodalAlignmentTrainer:
             loss_sum = pair_sum = 0
             accumulated_pairs = 0
             for index, raw in enumerate(train_loader):
+                if index < resume_batch_index:
+                    continue
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
@@ -364,9 +381,16 @@ class MultimodalAlignmentTrainer:
                     self.scheduler.step()
                     self.global_step += 1
                     accumulated_pairs = 0
-                    if save_every_steps and self.global_step % save_every_steps == 0:
-                        # Mid-epoch checkpoints deliberately resume at the next epoch.
-                        self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1)
+                    if (
+                        save_every_steps
+                        and self.global_step % save_every_steps == 0
+                        and index + 1 < batches
+                    ):
+                        self.save_checkpoint(
+                            out_dir / "latest.pt",
+                            next_epoch=epoch,
+                            next_batch_index=index + 1,
+                        )
                     if max_steps is not None and self.global_step >= max_steps:
                         break
             if pair_sum == 0:
@@ -381,7 +405,7 @@ class MultimodalAlignmentTrainer:
             history.append(record)
             with metrics_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
-            self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1)
+            self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1, next_batch_index=0)
             if max_steps is not None and self.global_step >= max_steps:
                 break
         return history

@@ -49,6 +49,7 @@ class MultimodalPretrainingConfig:
     epochs: int = 1
     max_steps: int | None = None
     save_every_steps: int = 0
+    freeze_encoders: bool = False
 
     def __post_init__(self) -> None:
         if not self.alignment_jsonl:
@@ -84,6 +85,8 @@ class MultimodalPretrainingConfig:
             raise ValueError("max_steps must be positive when supplied.")
         if self.save_every_steps < 0:
             raise ValueError("save_every_steps cannot be negative.")
+        if not isinstance(self.freeze_encoders, bool):
+            raise TypeError("freeze_encoders must be a boolean.")
         if self.singleton_policy not in {"error", "drop"}:
             raise ValueError("singleton_policy must be 'error' or 'drop'.")
         if self.learning_rate <= 0 or self.weight_decay < 0 or self.temperature <= 0:
@@ -202,6 +205,7 @@ def run_multimodal_pretraining(
         precision=config.precision,
         device=config.device,
         seed=config.seed,
+        freeze_encoders=config.freeze_encoders,
     )
     trainer = MultimodalAlignmentTrainer(alignment_encoder, objective, config=training_config)
     output_dir = Path(config.output_dir)
