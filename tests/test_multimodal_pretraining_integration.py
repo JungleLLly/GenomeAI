@@ -166,6 +166,7 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
             dna_path = Path(record_paths["dna"])
             rows = [json.loads(line) for line in dna_path.read_text(encoding="utf-8").splitlines()]
             rows[0]["sequence"] = "ACGT-ACGT"
+            rows[0]["sequence_metadata"]["length"] = len(rows[0]["sequence"])
             dna_path.write_text(
                 "".join(json.dumps(row) + "\n" for row in rows),
                 encoding="utf-8",
