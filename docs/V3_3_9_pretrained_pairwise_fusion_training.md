@@ -36,7 +36,12 @@ Default root:
 E:\GenomeAIData\06_fusion_training_stopfilter_20270102
 
 Must contain dna.jsonl, rna.jsonl, protein.jsonl, text.jsonl and alignment.jsonl.
-The existing orchestration loads train and validation only; test is not loaded.
+The orchestration builds one shared AlignmentDatasetIndex for train and
+validation. Alignment metadata and each modality JSONL are scanned once per
+run; the two datasets reuse the same record byte-offset maps. Test examples
+and test records are excluded from the index and are not loaded. Startup emits
+byte-based progress every 256 MiB and a per-file completion summary. Record
+payloads remain lazy-read from the original files during batch creation.
 Source records and split assignments remain read-only. Duplicate-content
 leakage remains a documented limitation, not a blocker.
 
