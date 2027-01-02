@@ -44,6 +44,11 @@ def iter_fasta(path: Path) -> Iterator[tuple[str, str]]:
             yield header, "".join(chunks).upper()
 
 
+def normalize_rna_sequence(sequence: str) -> str:
+    """Normalize nucleotide FASTA transcript notation to the RNA alphabet."""
+    return sequence.upper().replace("T", "U")
+
+
 def parse_split(gene_id: str) -> str:
     value = int(hashlib.sha256(gene_id.encode("utf-8")).hexdigest()[:8], 16) % 100
     return "train" if value < 80 else "validation" if value < 90 else "test"
@@ -344,6 +349,9 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
                     segment = segment.translate(complement)[::-1]
                 dna_parts.append(segment)
             dna_seq = "".join(dna_parts)
+            # GENCODE transcript FASTA stores transcript sequences with T; GenomeAI
+            # uses the canonical RNA alphabet (U) in all serialized RNA records.
+            rna_seq = normalize_rna_sequence(rna_seq)
             if dna_seq != rna_seq.replace("U", "T"):
                 mismatch_count += 1
                 continue

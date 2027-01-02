@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import hashlib
 
-from scripts.build_raw_fusion_dataset import IndexedFasta, build
+from scripts.build_raw_fusion_dataset import IndexedFasta, build, normalize_rna_sequence
 
 
 def write_gzip(path: Path, text: str) -> None:
@@ -46,6 +47,10 @@ class RawFusionDatasetTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_normalize_rna_sequence_converts_t_to_u(self):
+        self.assertEqual(normalize_rna_sequence("ATGCN"), "AUGCN")
+        self.assertEqual(normalize_rna_sequence("augcn"), "AUGCN")
+
     def test_indexed_fasta_fetches_across_wrapped_lines(self):
         plain = self.output / "test.fa"
         plain.parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +71,14 @@ class RawFusionDatasetTests(unittest.TestCase):
             rows = [json.loads(line) for line in (self.output / f"{modality}.jsonl").read_text().splitlines()]
             self.assertEqual(len(rows), 1)
             self.assertIn(rows[0]["split"], {"train", "validation", "test"})
+        rna_row = json.loads((self.output / "rna.jsonl").read_text().strip())
+        self.assertEqual(rna_row["sequence"], "AUGCCC")
+        self.assertNotIn("T", rna_row["sequence"])
+        self.assertEqual(rna_row["sequence_metadata"]["length"], 6)
+        self.assertEqual(
+            rna_row["sequence_metadata"]["sha256"],
+            hashlib.sha256("AUGCCC".encode("ascii")).hexdigest(),
+        )
         pairs = [json.loads(line) for line in (self.output / "alignment.jsonl").read_text().splitlines()]
         self.assertEqual(len(pairs), 3)
         self.assertTrue(all(item["pair"]["evidence"] for item in pairs))
