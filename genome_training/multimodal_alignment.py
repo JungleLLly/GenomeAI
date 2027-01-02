@@ -408,9 +408,11 @@ class MultimodalAlignmentTrainer:
             history.append(record)
             with metrics_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
-            self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1, next_batch_index=0)
-            if validation["loss"] < self.best_validation_loss:
+            improved = validation["loss"] < self.best_validation_loss
+            if improved:
                 self.best_validation_loss = float(validation["loss"])
+            self.save_checkpoint(out_dir / "latest.pt", next_epoch=epoch + 1, next_batch_index=0)
+            if improved:
                 self.save_checkpoint(out_dir / "best.pt", next_epoch=epoch + 1, next_batch_index=0)
             if max_steps is not None and self.global_step >= max_steps:
                 break
