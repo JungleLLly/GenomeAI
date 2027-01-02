@@ -313,6 +313,7 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
     pair_handle = pair_tmp.open("w", encoding="utf-8", newline="\n")
     counts = defaultdict(int)
     mismatch_count = missing_gtf = missing_geneid = missing_summary = 0
+    excluded_protein_records: list[dict[str, str | int]] = []
     split_gene_seen: dict[str, str] = {}
     dna_seen_genes: set[str] = set()
     complement = str.maketrans("ACGTN", "TGCAN")
@@ -392,23 +393,33 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
 
             if tx in protein:
                 protein_id, protein_seq = protein[tx]
-                p_record_id = f"protein:{protein_id}:{tx}"
-                emit(handles["protein"], sequence_record(p_record_id, "protein",
-                    {"entity_type": "protein", "entity_id": f"ensembl:protein:{protein_id}",
-                     "gene_id": geneid, "gene_name": gene_name, "transcript_id": tx,
-                     "protein_id": protein_id},
-                    protein_seq, split, files["protein"].name,
-                    {"ensembl_gene_id": ensg, "transcript_id": tx, "protein_id": protein_id}))
-                counts["protein"] += 1
-                evidence_protein = {"source_database": "GENCODE v50 protein FASTA", "source_record_id": protein_id,
-                    "source_url": "https://www.gencodegenes.org/human/release_50.html", "release": RELEASE,
-                    "assertion": "Protein FASTA header explicitly links ENSP accession to ENST transcript"}
-                emit(pair_handle, {"example_id": hashlib.sha256(f"rna-protein|{tx}|{split}".encode()).hexdigest(),
-                    "split": split, "pair": {"source_record_id": rna_id, "source_modality": "rna",
-                    "target_record_id": p_record_id, "target_modality": "protein",
-                    "relation_id": f"transcript-protein:{tx}", "relation_type": "transcript_translation",
-                    "evidence": [evidence_protein], "qualifiers": {"gene_id": geneid}, "split": split}})
-                counts["rna_protein_pairs"] += 1
+                if "*" in protein_seq:
+                    counts["protein_records_excluded_contains_stop_symbol"] += 1
+                    excluded_protein_records.append({
+                        "protein_id": protein_id,
+                        "transcript_id": tx,
+                        "gene_id": geneid,
+                        "reason": "contains_stop_symbol",
+                        "stop_symbol_count": protein_seq.count("*"),
+                    })
+                else:
+                    p_record_id = f"protein:{protein_id}:{tx}"
+                    emit(handles["protein"], sequence_record(p_record_id, "protein",
+                        {"entity_type": "protein", "entity_id": f"ensembl:protein:{protein_id}",
+                         "gene_id": geneid, "gene_name": gene_name, "transcript_id": tx,
+                         "protein_id": protein_id},
+                        protein_seq, split, files["protein"].name,
+                        {"ensembl_gene_id": ensg, "transcript_id": tx, "protein_id": protein_id}))
+                    counts["protein"] += 1
+                    evidence_protein = {"source_database": "GENCODE v50 protein FASTA", "source_record_id": protein_id,
+                        "source_url": "https://www.gencodegenes.org/human/release_50.html", "release": RELEASE,
+                        "assertion": "Protein FASTA header explicitly links ENSP accession to ENST transcript"}
+                    emit(pair_handle, {"example_id": hashlib.sha256(f"rna-protein|{tx}|{split}".encode()).hexdigest(),
+                        "split": split, "pair": {"source_record_id": rna_id, "source_modality": "rna",
+                        "target_record_id": p_record_id, "target_modality": "protein",
+                        "relation_id": f"transcript-protein:{tx}", "relation_type": "transcript_translation",
+                        "evidence": [evidence_protein], "qualifiers": {"gene_id": geneid}, "split": split}})
+                    counts["rna_protein_pairs"] += 1
 
             t_record_id = f"text:ncbi-gene:{geneid}"
             pmids = gene_pmids.get(geneid, [])
@@ -457,7 +468,10 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
             "transcripts_missing_unambiguous_geneid": missing_geneid,
             "genes_missing_ncbi_summary": missing_summary,
             "ambiguous_geneid_mappings": ambiguous_gene_mappings,
+            "protein_records_excluded_contains_stop_symbol": counts["protein_records_excluded_contains_stop_symbol"],
+            "protein_exclusion_policy": "Protein FASTA records containing '*' are excluded from protein.jsonl and their RNA-to-protein alignment examples are not emitted; corresponding DNA, RNA and text records are retained",
             "split_policy": "deterministic SHA256 of NCBI GeneID: 80/10/10; all records for a GeneID share a split",
+            "excluded_protein_records": excluded_protein_records,
             "text_policy": "NCBI Gene summaries; gene2pubmed PMIDs are provenance metadata only, not article abstracts",
         },
         "split_counts": {
