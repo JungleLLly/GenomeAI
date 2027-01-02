@@ -36,7 +36,7 @@ class RawFusionDatasetTests(unittest.TestCase):
             'chr1\tHAVANA\texon\t1\t3\t.\t+\t.\tgene_id "ENSG00000000001.1"; transcript_id "ENST00000000001.1"; gene_type "protein_coding";\n'
             'chr1\tHAVANA\texon\t7\t9\t.\t+\t.\tgene_id "ENSG00000000001.1"; transcript_id "ENST00000000001.1"; gene_type "protein_coding";\n',
         )
-        write_gzip(self.files["rna"], ">ENST00000000001.1|ENSG00000000001.1|OTTO|OTTT|GENE-201|GENE|6|\nTGACCC\n")
+        write_gzip(self.files["rna"], ">ENST00000000001.1|ENSG00000000001.1|OTTO|OTTT|GENE-201|GENE|6|\nATGCCC\n")
         write_gzip(self.files["protein"], ">ENSP00000000001.1|ENST00000000001.1|ENSG00000000001.1|OTTO|OTTT|GENE-201|GENE|1\nM\n")
         write_gzip(self.files["entrez"], "ENST00000000001.1 1\n")
         write_gzip(self.files["gene2ensembl"], "#tax_id\tGeneID\tEnsembl_gene_identifier\tEnsembl_rna_identifier\n9606\t1\tENSG00000000001\tENST00000000001\n")
