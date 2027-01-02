@@ -311,7 +311,7 @@ class MultimodalAlignmentTrainer:
         with torch.no_grad():
             iterator = iter(loader)
             batch_index = 0
-            while True:
+            while batch_index < total_batches:
                 print(
                     f"[validation] batch={batch_index + 1}/{total_batches} waiting_for_batch",
                     flush=True,
@@ -417,9 +417,9 @@ class MultimodalAlignmentTrainer:
             accumulated_pairs = 0
             train_iterator = iter(train_loader)
             index = 0
-            while True:
+            while index < batches:
                 print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
                     "waiting_for_batch", flush=True,
                 )
                 data_started = time.perf_counter()
@@ -507,7 +507,7 @@ class MultimodalAlignmentTrainer:
                 eta_seconds = average_batch * remaining_batches
                 batch_loss_value = float(loss.detach().float().item()) if loss is not None else float("nan")
                 print(
-                    f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
                     f"optimizer_step={self.global_step} "
                     f"loss={batch_loss_value:.6f} pairs={batch_pairs} "
                     f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
