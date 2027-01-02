@@ -167,7 +167,7 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
             rows = [json.loads(line) for line in dna_path.read_text(encoding="utf-8").splitlines()]
             rows[0]["sequence"] = "ACGT-ACGT"
             dna_path.write_text(
-                "".join(json.dumps(row) + "\\n" for row in rows),
+                "".join(json.dumps(row) + "\n" for row in rows),
                 encoding="utf-8",
             )
             tokenizers = {modality: TinyTokenizer() for modality in _MODALITIES}
