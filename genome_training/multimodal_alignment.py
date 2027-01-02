@@ -471,8 +471,11 @@ class MultimodalAlignmentTrainer:
                         f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
                         f"data_ready data_wait_s={data_wait_s:.2f}", flush=True,
                     )
-                batch_started = time.perf_counter()
                 if index - 1 < resume_batch_index:
+                    # Replayed sampler batches restore the deterministic cursor;
+                    # do not count their time in the next training progress window.
+                    window_started = time.perf_counter()
+                    window_start_batch = index + 1
                     continue
                 batch_pairs = 0
                 if verbose:
