@@ -240,7 +240,9 @@ def main():
     )
     resolved = {**config.__dict__}
     config_path = run_dir / "run_config.json"
-    if args.resume and config_path.is_file():
+    if args.resume:
+        if not config_path.is_file():
+            raise FileNotFoundError(f"Resume run is missing run_config.json: {config_path}")
         previous = json.loads(config_path.read_text(encoding="utf-8"))
         if previous != resolved:
             raise ValueError("Resume run_config.json does not match the requested configuration.")
