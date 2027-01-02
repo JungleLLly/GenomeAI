@@ -3,6 +3,36 @@ __pycache__/
 *.pyc
 .env
 *.zip
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Model checkpoints
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# Generated datasets
+data/processed/
+
+# Training outputs
+runs/
+logs/
+reports/
+
+# Local environment
+.env
+.env.*
+!.env.example
+
 data/evaluation/literature/**
 !data/evaluation/literature/.gitkeep
 data/processed/dna/**
