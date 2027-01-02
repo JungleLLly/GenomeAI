@@ -310,6 +310,12 @@ class AlignmentPairDataset(Dataset):
         self.samples = list(self.index.samples_by_split.get(self.split, ()))
         if not self.samples:
             raise ValueError(f"No alignment examples found for split '{self.split}'.")
+        for sample in self.samples:
+            for modality in (sample["source_modality"], sample["target_modality"]):
+                if modality not in self.tokenizers:
+                    raise ValueError(f"No tokenizer configured for modality '{modality}'.")
+                if modality not in self.max_lengths:
+                    raise ValueError(f"No max length configured for modality '{modality}'.")
         self._record_offsets = self.index.record_offsets
 
     def __len__(self) -> int:
