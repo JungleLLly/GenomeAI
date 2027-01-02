@@ -29,7 +29,6 @@ class AlignmentTrainingConfig:
     device: str = "auto"
     seed: int = 42
     freeze_encoders: bool = False
-    log_every_batches: int = 100
 
     def __post_init__(self):
         if self.learning_rate <= 0 or self.weight_decay < 0:
@@ -46,8 +45,6 @@ class AlignmentTrainingConfig:
             raise ValueError("device must be auto, cuda, or cpu.")
         if not isinstance(self.freeze_encoders, bool):
             raise TypeError("freeze_encoders must be a boolean.")
-        if isinstance(self.log_every_batches, bool) or self.log_every_batches <= 0:
-            raise ValueError("log_every_batches must be a positive integer.")
 
 
 class MultimodalAlignmentTrainer:
@@ -304,14 +301,16 @@ class MultimodalAlignmentTrainer:
         peak = torch.cuda.max_memory_allocated(self.device) / (1024 ** 3)
         return f" cuda_mem={allocated:.2f}/{reserved:.2f}GiB peak={peak:.2f}GiB"
 
-    def evaluate(self, loader):
+    def evaluate(self, loader, *, log_every_batches=100):
+        if isinstance(log_every_batches, bool) or not isinstance(log_every_batches, int) or log_every_batches <= 0:
+            raise ValueError("log_every_batches must be a positive integer.")
         self._mode(False)
         weighted_loss = pairs = 0
         metric_totals = {"recall_at_1": 0.0, "recall_at_5": 0.0, "mean_positive_similarity": 0.0}
         metric_batches = 0
         total_batches = len(loader)
         validation_started = time.perf_counter()
-        log_interval = self.config.log_every_batches
+        log_interval = log_every_batches
         verbose = log_interval == 1
         window_started = time.perf_counter()
         window_batches = window_pairs = 0
@@ -408,11 +407,13 @@ class MultimodalAlignmentTrainer:
         }
 
     def fit(self, train_loader, validation_loader, *, epochs, checkpoint_dir,
-            max_steps=None, save_every_steps=0, resume_from=None):
+            max_steps=None, save_every_steps=0, resume_from=None, log_every_batches=100):
         if epochs <= 0 or (max_steps is not None and max_steps <= 0):
             raise ValueError("epochs and max_steps must be positive.")
         if save_every_steps < 0:
             raise ValueError("save_every_steps cannot be negative.")
+        if isinstance(log_every_batches, bool) or not isinstance(log_every_batches, int) or log_every_batches <= 0:
+            raise ValueError("log_every_batches must be a positive integer.")
         try:
             batches = len(train_loader)
         except TypeError as exc:
@@ -445,7 +446,7 @@ class MultimodalAlignmentTrainer:
             accumulated_pairs = 0
             train_iterator = iter(train_loader)
             index = 0
-            log_interval = self.config.log_every_batches
+            log_interval = log_every_batches
             verbose = log_interval == 1
             window_started = time.perf_counter()
             window_batches = window_pairs = 0
@@ -485,6 +486,11 @@ class MultimodalAlignmentTrainer:
                     loss = self.objective(encoded).loss if encoded.groups else None
                 self._sync_device()
                 forward_s = time.perf_counter() - forward_started
+                if verbose:
+                    print(
+                        f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                        f"forward_completed forward_s={forward_s:.2f}", flush=True,
+                    )
                 backward_started = time.perf_counter()
                 if loss is not None:
                     if not torch.isfinite(loss).all():
@@ -576,7 +582,7 @@ class MultimodalAlignmentTrainer:
                     break
             if pair_sum == 0:
                 raise ValueError("Training epoch has no groups containing at least two aligned pairs.")
-            validation = self.evaluate(validation_loader)
+            validation = self.evaluate(validation_loader, log_every_batches=log_every_batches)
             record = {
                 "epoch": epoch + 1, "global_step": self.global_step,
                 "learning_rate": self.optimizer.param_groups[0]["lr"],
