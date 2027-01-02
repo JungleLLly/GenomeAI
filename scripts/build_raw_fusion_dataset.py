@@ -230,6 +230,14 @@ def text_record(record_id: str, gene_id: str, gene_name: str, summary: str, pmid
     }
 
 
+def _iter_jsonl(path: Path):
+    """Yield JSONL records while ensuring the underlying file is closed."""
+    with path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                yield json.loads(line)
+
+
 def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
     files = {
         "genome": root / "01_genome/GENCODE_v50_GRCh38/GRCh38.primary_assembly.genome.fa.gz",
@@ -446,11 +454,14 @@ def build(root: Path, output: Path, max_transcripts: int | None = None) -> dict:
         },
         "split_counts": {
             split: {
-                "dna": sum(1 for _ in open(out_paths["dna"], encoding="utf-8") if json.loads(_).get("split") == split),
-                "rna": sum(1 for _ in open(out_paths["rna"], encoding="utf-8") if json.loads(_).get("split") == split),
-                "protein": sum(1 for _ in open(out_paths["protein"], encoding="utf-8") if json.loads(_).get("split") == split),
-                "text": sum(1 for _ in open(out_paths["text"], encoding="utf-8") if json.loads(_).get("split") == split),
-            } for split in SPLITS
+                name: sum(
+                    1
+                    for row in _iter_jsonl(out_paths[name])
+                    if row.get("split") == split
+                )
+                for name in ("dna", "rna", "protein", "text")
+            }
+            for split in SPLITS
         },
     }
     report_path = output / "fusion_data_manifest.json"
