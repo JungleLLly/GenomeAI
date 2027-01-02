@@ -257,7 +257,7 @@ def main():
         requested_training.pop("log_every_batches", None)
         if previous_training != requested_training:
             raise ValueError("Resume run_config.json does not match the requested training configuration.")
-        config_path.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+        config_path.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     else:
         config_path.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (run_dir / "pretrained_initialization.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
