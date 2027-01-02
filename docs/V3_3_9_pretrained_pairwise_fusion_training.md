@@ -47,16 +47,25 @@ leakage remains a documented limitation, not a blocker.
 
 ## Live progress and timing logs
 
-The trainer prints and flushes one progress line for every training batch and
-every validation batch. Training lines include epoch/batch position, optimizer
-step (which advances only at gradient-accumulation boundaries), current batch
-loss and pair count, batch compute time, average wall time per processed batch,
-epoch elapsed time, estimated remaining epoch time, learning rate, and CUDA
-allocated/reserved/peak memory when running on CUDA. Validation lines include
-batch position, loss, pair count, batch time, elapsed/average time, and CUDA
-memory. The batch compute timer starts after the DataLoader yields the batch;
-the epoch elapsed and average wall-batch timers include data loading. ETA is an
-online estimate and may fluctuate with variable sequence lengths and I/O.
+Before each batch fetch, the trainer emits and flushes a `waiting_for_batch`
+marker. Once the DataLoader yields, it emits `data_ready` with the measured
+wait duration. This makes synchronous JSONL reads/tokenization visible even
+when the first batch takes a long time. It then emits `forward_completed`
+after the encoder/objective forward pass.
+
+Training summaries include epoch/batch position, optimizer step (which advances
+only at gradient-accumulation boundaries), loss, pair count, data wait, forward,
+backward and optimizer-step durations, average wall time per processed batch,
+epoch elapsed time, ETA, learning rate, and CUDA allocated/reserved/peak memory.
+Validation emits the same wait/data-ready/forward-completed markers and a
+per-batch summary with loss, pair count, durations, elapsed/average time and
+CUDA memory.
+
+CUDA synchronization is used around measured model/optimizer stages so reported
+GPU stage durations include queued kernel execution rather than only CPU launch
+time. This adds measurement overhead but makes the timings more useful for
+diagnosing slow validation batches. ETA is an online estimate and may fluctuate
+with variable sequence lengths and I/O.
 
 ## Run
 
