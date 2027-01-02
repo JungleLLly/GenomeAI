@@ -384,6 +384,7 @@ class MultimodalAlignmentTrainer:
                 batch_started = time.perf_counter()
                 if index < resume_batch_index:
                     continue
+                batch_pairs = 0
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
@@ -391,6 +392,7 @@ class MultimodalAlignmentTrainer:
                     if not torch.isfinite(loss).all():
                         raise FloatingPointError("Non-finite training contrastive loss detected.")
                     n = sum(p.source.pooled_embedding.shape[0] for p in encoded.groups.values())
+                    batch_pairs = n
                     self.scaler.scale(loss * n).backward()
                     accumulated_pairs += n
                     loss_sum += float(loss.detach().float().item()) * n
@@ -439,8 +441,8 @@ class MultimodalAlignmentTrainer:
                 print(
                     f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
                     f"optimizer_step={self.global_step} "
-                    f"loss={batch_loss_value:.6f} pairs={accumulated_pairs} "
-                    f"batch_s={batch_elapsed:.2f} avg_batch_s={average_batch:.2f} "
+                    f"loss={batch_loss_value:.6f} pairs={batch_pairs} "
+                    f"batch_compute_s={batch_elapsed:.2f} avg_wall_batch_s={average_batch:.2f} "
                     f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
                     f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
                     flush=True,
