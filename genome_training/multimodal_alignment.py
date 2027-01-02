@@ -289,6 +289,10 @@ class MultimodalAlignmentTrainer:
             "mean_positive_similarity": positive_sum / max(positive_n, 1),
         }
 
+    def _sync_device(self):
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+
     def _cuda_memory(self):
         if self.device.type != "cuda":
             return ""
@@ -305,19 +309,46 @@ class MultimodalAlignmentTrainer:
         total_batches = len(loader)
         validation_started = time.perf_counter()
         with torch.no_grad():
-            for batch_index, raw in enumerate(loader, start=1):
+            iterator = iter(loader)
+            batch_index = 0
+            while True:
+                print(
+                    f"[validation] batch={batch_index + 1}/{total_batches} waiting_for_batch",
+                    flush=True,
+                )
+                data_started = time.perf_counter()
+                try:
+                    raw = next(iterator)
+                except StopIteration:
+                    break
+                batch_index += 1
+                data_wait_s = time.perf_counter() - data_started
+                print(
+                    f"[validation] batch={batch_index}/{total_batches} data_ready "
+                    f"data_wait_s={data_wait_s:.2f}", flush=True,
+                )
                 batch_started = time.perf_counter()
+                forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
+                self._sync_device()
+                forward_s = time.perf_counter() - forward_started
+                print(
+                    f"[validation] batch={batch_index}/{total_batches} forward_completed "
+                    f"forward_s={forward_s:.2f}", flush=True,
+                )
+                with self._autocast():
                     if not encoded.groups:
                         print(
                             f"[validation] batch={batch_index}/{total_batches} skipped=no_usable_pairs "
-                            f"batch_s={time.perf_counter() - batch_started:.2f} "
+                            f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
+                    f"batch_s={time.perf_counter() - batch_started:.2f} "
                             f"elapsed_s={time.perf_counter() - validation_started:.1f}",
                             flush=True,
                         )
                         continue
                     out = self.objective(encoded)
+                self._sync_device()
                 if not torch.isfinite(out.loss).all():
                     raise FloatingPointError("Non-finite validation contrastive loss detected.")
                 n = sum(out.group_batch_sizes.values())
@@ -380,20 +411,43 @@ class MultimodalAlignmentTrainer:
             self.optimizer.zero_grad(set_to_none=True)
             loss_sum = pair_sum = 0
             accumulated_pairs = 0
-            for index, raw in enumerate(train_loader):
+            train_iterator = iter(train_loader)
+            index = 0
+            while True:
+                print(
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
+                    "waiting_for_batch", flush=True,
+                )
+                data_started = time.perf_counter()
+                try:
+                    raw = next(train_iterator)
+                except StopIteration:
+                    break
+                index += 1
+                data_wait_s = time.perf_counter() - data_started
+                print(
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index}/{batches} "
+                    f"data_ready data_wait_s={data_wait_s:.2f}", flush=True,
+                )
                 batch_started = time.perf_counter()
-                if index < resume_batch_index:
+                if index - 1 < resume_batch_index:
                     continue
                 batch_pairs = 0
+                forward_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     loss = self.objective(encoded).loss if encoded.groups else None
+                self._sync_device()
+                forward_s = time.perf_counter() - forward_started
+                backward_started = time.perf_counter()
                 if loss is not None:
                     if not torch.isfinite(loss).all():
                         raise FloatingPointError("Non-finite training contrastive loss detected.")
                     n = sum(p.source.pooled_embedding.shape[0] for p in encoded.groups.values())
                     batch_pairs = n
                     self.scaler.scale(loss * n).backward()
+                    self._sync_device()
+                    backward_s = time.perf_counter() - backward_started
                     accumulated_pairs += n
                     loss_sum += float(loss.detach().float().item()) * n
                     pair_sum += n
@@ -431,6 +485,8 @@ class MultimodalAlignmentTrainer:
                 else:
                     stop_after_batch = False
 
+                if loss is None:
+                    backward_s = 0.0
                 batch_elapsed = time.perf_counter() - batch_started
                 epoch_elapsed = time.perf_counter() - epoch_started
                 processed_batches = index + 1 - resume_batch_index
@@ -442,7 +498,9 @@ class MultimodalAlignmentTrainer:
                     f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
                     f"optimizer_step={self.global_step} "
                     f"loss={batch_loss_value:.6f} pairs={batch_pairs} "
-                    f"batch_compute_s={batch_elapsed:.2f} avg_wall_batch_s={average_batch:.2f} "
+                    f"data_wait_s={data_wait_s:.2f} forward_s={forward_s:.2f} "
+                    f"backward_s={backward_s:.2f} batch_compute_s={batch_elapsed:.2f} "
+                    f"avg_wall_batch_s={average_batch:.2f} "
                     f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
                     f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
                     flush=True,
