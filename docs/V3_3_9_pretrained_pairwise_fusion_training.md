@@ -92,7 +92,7 @@ python .\scripts\train_pretrained_fusion.py --resume "E:\GenomeAIData\09_pretrai
 Outputs: run_config.json, pretrained_initialization.json, metrics.jsonl,
 latest.pt, best.pt and training_report.json. Mid-epoch checkpoints record the next
 unconsumed batch index and resume within the same deterministic sampler epoch.
-A changed resolved run configuration is rejected.
+Changes to the training configuration are rejected; the console log interval may be changed freely when resuming.
 
 ## Validation
 
