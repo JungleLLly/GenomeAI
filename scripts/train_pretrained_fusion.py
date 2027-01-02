@@ -249,8 +249,15 @@ def main():
         if not config_path.is_file():
             raise FileNotFoundError(f"Resume run is missing run_config.json: {config_path}")
         previous = json.loads(config_path.read_text(encoding="utf-8"))
-        if previous != resolved:
-            raise ValueError("Resume run_config.json does not match the requested configuration.")
+        # Logging cadence is operational only: it must remain adjustable when
+        # resuming, including runs created before this option existed.
+        previous_training = dict(previous)
+        requested_training = dict(resolved)
+        previous_training.pop("log_every_batches", None)
+        requested_training.pop("log_every_batches", None)
+        if previous_training != requested_training:
+            raise ValueError("Resume run_config.json does not match the requested training configuration.")
+        config_path.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
     else:
         config_path.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (run_dir / "pretrained_initialization.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
