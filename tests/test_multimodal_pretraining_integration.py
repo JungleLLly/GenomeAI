@@ -247,12 +247,16 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
                 self.assertEqual(saved["next_epoch"], 1)
 
                 resumed_encoders, _ = make_encoders()
-                resumed = run_multimodal_pretraining(
-                    make_config(alignment_path, record_paths, output_dir, epochs=2),
-                    encoders=resumed_encoders,
-                    tokenizers=tokenizers,
-                    resume_from=checkpoint,
-                )
+                with redirect_stdout(io.StringIO()):
+                    resumed = run_multimodal_pretraining(
+                        make_config(
+                            alignment_path, record_paths, output_dir,
+                            epochs=2, log_every_batches=1,
+                        ),
+                        encoders=resumed_encoders,
+                        tokenizers=tokenizers,
+                        resume_from=checkpoint,
+                    )
                 self.assertEqual(len(resumed.history), 1)
                 self.assertEqual(resumed.history[0]["epoch"], 2)
                 self.assertEqual(resumed.trainer.global_step, 2)
