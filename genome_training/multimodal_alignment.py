@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import random
+import time
 from typing import Any, Mapping
 
 import torch
@@ -288,26 +289,53 @@ class MultimodalAlignmentTrainer:
             "mean_positive_similarity": positive_sum / max(positive_n, 1),
         }
 
+    def _cuda_memory(self):
+        if self.device.type != "cuda":
+            return ""
+        allocated = torch.cuda.memory_allocated(self.device) / (1024 ** 3)
+        reserved = torch.cuda.memory_reserved(self.device) / (1024 ** 3)
+        peak = torch.cuda.max_memory_allocated(self.device) / (1024 ** 3)
+        return f" cuda_mem={allocated:.2f}/{reserved:.2f}GiB peak={peak:.2f}GiB"
+
     def evaluate(self, loader):
         self._mode(False)
         weighted_loss = pairs = 0
         metric_totals = {"recall_at_1": 0.0, "recall_at_5": 0.0, "mean_positive_similarity": 0.0}
         metric_batches = 0
+        total_batches = len(loader)
+        validation_started = time.perf_counter()
         with torch.no_grad():
-            for raw in loader:
+            for batch_index, raw in enumerate(loader, start=1):
+                batch_started = time.perf_counter()
                 with self._autocast():
                     encoded = self._usable(self.alignment_encoder(self._move(raw)))
                     if not encoded.groups:
+                        print(
+                            f"[validation] batch={batch_index}/{total_batches} skipped=no_usable_pairs "
+                            f"batch_s={time.perf_counter() - batch_started:.2f} "
+                            f"elapsed_s={time.perf_counter() - validation_started:.1f}",
+                            flush=True,
+                        )
                         continue
                     out = self.objective(encoded)
                 if not torch.isfinite(out.loss).all():
                     raise FloatingPointError("Non-finite validation contrastive loss detected.")
                 n = sum(out.group_batch_sizes.values())
-                weighted_loss += float(out.loss.float().item()) * n
+                batch_loss = float(out.loss.float().item())
+                weighted_loss += batch_loss * n
                 pairs += n
                 for name, value in self._metrics(encoded).items():
                     metric_totals[name] += value
                 metric_batches += 1
+                elapsed = time.perf_counter() - validation_started
+                print(
+                    f"[validation] batch={batch_index}/{total_batches} "
+                    f"loss={batch_loss:.6f} pairs={n} "
+                    f"batch_s={time.perf_counter() - batch_started:.2f} "
+                    f"elapsed_s={elapsed:.1f} "
+                    f"avg_batch_s={elapsed / batch_index:.2f}{self._cuda_memory()}",
+                    flush=True,
+                )
         if not pairs:
             raise ValueError("Validation has no directed groups containing at least two pairs.")
         return {
@@ -341,6 +369,7 @@ class MultimodalAlignmentTrainer:
         metrics_file = out_dir / "metrics.jsonl"
         history = []
         for epoch in range(self.start_epoch, epochs):
+            epoch_started = time.perf_counter()
             resume_batch_index = self.resume_batch_index if epoch == self.start_epoch else 0
             self.resume_batch_index = 0
             batch_sampler = getattr(train_loader, "batch_sampler", None)
@@ -352,6 +381,7 @@ class MultimodalAlignmentTrainer:
             loss_sum = pair_sum = 0
             accumulated_pairs = 0
             for index, raw in enumerate(train_loader):
+                batch_started = time.perf_counter()
                 if index < resume_batch_index:
                     continue
                 with self._autocast():
@@ -366,9 +396,7 @@ class MultimodalAlignmentTrainer:
                     loss_sum += float(loss.detach().float().item()) * n
                     pair_sum += n
                 boundary = ((index + 1) % self.config.grad_accumulation_steps == 0 or index + 1 == batches)
-                if not boundary:
-                    continue
-                if accumulated_pairs:
+                if boundary and accumulated_pairs:
                     self.scaler.unscale_(self.optimizer)
                     for parameter in self.parameters:
                         if parameter.grad is not None:
@@ -395,7 +423,30 @@ class MultimodalAlignmentTrainer:
                             next_batch_index=index + 1,
                         )
                     if max_steps is not None and self.global_step >= max_steps:
-                        break
+                        stop_after_batch = True
+                    else:
+                        stop_after_batch = False
+                else:
+                    stop_after_batch = False
+
+                batch_elapsed = time.perf_counter() - batch_started
+                epoch_elapsed = time.perf_counter() - epoch_started
+                processed_batches = index + 1 - resume_batch_index
+                average_batch = epoch_elapsed / max(processed_batches, 1)
+                remaining_batches = max(batches - index - 1, 0)
+                eta_seconds = average_batch * remaining_batches
+                batch_loss_value = float(loss.detach().float().item()) if loss is not None else float("nan")
+                print(
+                    f"[train] epoch={epoch + 1}/{epochs} batch={index + 1}/{batches} "
+                    f"optimizer_step={self.global_step} "
+                    f"loss={batch_loss_value:.6f} pairs={accumulated_pairs} "
+                    f"batch_s={batch_elapsed:.2f} avg_batch_s={average_batch:.2f} "
+                    f"epoch_elapsed={epoch_elapsed:.1f}s eta={eta_seconds:.1f}s "
+                    f"lr={self.optimizer.param_groups[0]['lr']:.3e}{self._cuda_memory()}",
+                    flush=True,
+                )
+                if stop_after_batch:
+                    break
             if pair_sum == 0:
                 raise ValueError("Training epoch has no groups containing at least two aligned pairs.")
             validation = self.evaluate(validation_loader)
