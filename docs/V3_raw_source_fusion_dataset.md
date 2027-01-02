@@ -42,15 +42,15 @@ Smoke test (small, deterministic transcript subset):
 
     Set-Location D:\GenomeAI
     $env:PYTHONPATH = (Get-Location).Path
-    python .\scripts\build_raw_fusion_dataset.py --max-transcripts 100
+    python .\scripts\build_raw_fusion_dataset.py --max-transcripts 100 --output E:\GenomeAIData\06_fusion_training_smoke
 
 Run the strict modality and alignment audits against the smoke output before considering a full rebuild:
 
-    $DataRoot = "E:\\GenomeAIData\\06_fusion_training_smoke"
-    $ReportRoot = "E:\\GenomeAIData\\07_audit_reports_smoke"
+    $DataRoot = "E:\GenomeAIData\06_fusion_training_smoke"
+    $ReportRoot = "E:\GenomeAIData\07_audit_reports_smoke"
     New-Item -ItemType Directory -Force $ReportRoot | Out-Null
-    python .\\scripts\\audit_multimodal_training_data.py --dna-records "$DataRoot\\dna.jsonl" --rna-records "$DataRoot\\rna.jsonl" --protein-records "$DataRoot\\protein.jsonl" --text-records "$DataRoot\\text.jsonl" --report "$ReportRoot\\modality_audit.json" --strict
-    python .\\scripts\\audit_multimodal_pretraining_readiness.py --alignment-jsonl "$DataRoot\\alignment.jsonl" --dna-records "$DataRoot\\dna.jsonl" --rna-records "$DataRoot\\rna.jsonl" --protein-records "$DataRoot\\protein.jsonl" --text-records "$DataRoot\\text.jsonl" --report "$ReportRoot\\alignment_readiness.json" --strict
+    python .\scripts\audit_multimodal_training_data.py --dna-records "$DataRoot\dna.jsonl" --rna-records "$DataRoot\rna.jsonl" --protein-records "$DataRoot\protein.jsonl" --text-records "$DataRoot\text.jsonl" --report "$ReportRoot\modality_audit.json" --strict
+    python .\scripts\audit_multimodal_pretraining_readiness.py --alignment-jsonl "$DataRoot\alignment.jsonl" --dna-records "$DataRoot\dna.jsonl" --rna-records "$DataRoot\rna.jsonl" --protein-records "$DataRoot\protein.jsonl" --text-records "$DataRoot\text.jsonl" --report "$ReportRoot\alignment_readiness.json" --strict
 
 Full build:
 
