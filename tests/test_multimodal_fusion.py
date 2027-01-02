@@ -73,8 +73,8 @@ class TestMultimodalFusionModel(unittest.TestCase):
         ids = torch.randint(0, 50, (2, 6))
         mask = torch.tensor([[1, 1, 1, 1, 1, 1], [0, 0, 0, 0, 0, 0]])
         output = self.model({"dna": {"input_ids": ids, "attention_mask": mask}})
-        self.assertTrue(output["attention_mask"][:6].all())
-        self.assertFalse(output["attention_mask"][6:].any())
+        self.assertTrue(output["attention_mask"][0].all())
+        self.assertFalse(output["attention_mask"][1].any())
         self.assertTrue(torch.isfinite(output["pooled_output"]).all())
 
     def test_rejects_sample_without_any_modality(self):
