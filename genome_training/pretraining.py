@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 from genome_data import AlignmentPairDataset, create_alignment_dataloader
 from genome_models.alignment import MultimodalAlignmentEncoder
+from genome_models.fusion import CrossModalFusion
 from genome_models.contrastive import MultimodalContrastiveLoss
 from genome_training.multimodal_alignment import (
     AlignmentTrainingConfig,
@@ -33,6 +34,10 @@ class MultimodalPretrainingConfig:
     pin_memory: bool = True
     singleton_policy: str = "error"
     projection_dim: int = 128
+    fusion_dim: int | None = None
+    fusion_num_layers: int = 1
+    fusion_num_heads: int = 4
+    fusion_dropout: float = 0.1
     temperature: float = 0.07
     learning_rate: float = 2e-5
     weight_decay: float = 0.01
@@ -66,6 +71,15 @@ class MultimodalPretrainingConfig:
             raise ValueError("grad_accumulation_steps must be positive and num_workers non-negative.")
         if self.projection_dim <= 0 or self.epochs <= 0:
             raise ValueError("projection_dim and epochs must be positive.")
+        if self.fusion_dim is not None:
+            if isinstance(self.fusion_dim, bool) or not isinstance(self.fusion_dim, int) or self.fusion_dim <= 0:
+                raise ValueError("fusion_dim must be a positive integer when enabled.")
+            if self.fusion_num_layers <= 0 or self.fusion_num_heads <= 0:
+                raise ValueError("fusion_num_layers and fusion_num_heads must be positive.")
+            if self.fusion_dim % self.fusion_num_heads != 0:
+                raise ValueError("fusion_dim must be divisible by fusion_num_heads.")
+            if not 0.0 <= self.fusion_dropout < 1.0:
+                raise ValueError("fusion_dropout must be in [0, 1).")
         if self.max_steps is not None and self.max_steps <= 0:
             raise ValueError("max_steps must be positive when supplied.")
         if self.save_every_steps < 0:
@@ -161,9 +175,21 @@ def run_multimodal_pretraining(
         singleton_policy="error",
     )
 
-    alignment_encoder = MultimodalAlignmentEncoder(encoders)
+    fusion = None
+    objective_input_dims = config.input_dims
+    if config.fusion_dim is not None:
+        fusion = CrossModalFusion(
+            config.input_dims,
+            fusion_dim=config.fusion_dim,
+            num_layers=config.fusion_num_layers,
+            num_heads=config.fusion_num_heads,
+            dropout=config.fusion_dropout,
+        )
+        objective_input_dims = {modality: config.fusion_dim for modality in _MODALITIES}
+
+    alignment_encoder = MultimodalAlignmentEncoder(encoders, fusion=fusion)
     objective = MultimodalContrastiveLoss(
-        config.input_dims,
+        objective_input_dims,
         projection_dim=config.projection_dim,
         temperature=config.temperature,
     )
@@ -180,15 +206,22 @@ def run_multimodal_pretraining(
     trainer = MultimodalAlignmentTrainer(alignment_encoder, objective, config=training_config)
     output_dir = Path(config.output_dir)
     config.save_json(output_dir / "run_config.json")
-    history = trainer.fit(
-        train_loader,
-        validation_loader,
-        epochs=config.epochs,
-        checkpoint_dir=output_dir,
-        max_steps=config.max_steps,
-        save_every_steps=config.save_every_steps,
-        resume_from=resume_from,
-    )
+    try:
+        history = trainer.fit(
+            train_loader,
+            validation_loader,
+            epochs=config.epochs,
+            checkpoint_dir=output_dir,
+            max_steps=config.max_steps,
+            save_every_steps=config.save_every_steps,
+            resume_from=resume_from,
+        )
+    except BaseException:
+        # Lazy JSONL handles must be released even when tokenization or training
+        # fails; otherwise TemporaryDirectory cleanup fails on Windows.
+        train_dataset.close()
+        validation_dataset.close()
+        raise
     return MultimodalPretrainingRun(
         trainer=trainer,
         train_dataset=train_dataset,

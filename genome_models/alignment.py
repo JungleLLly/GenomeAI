@@ -5,7 +5,8 @@ from typing import Mapping
 
 import torch
 
-from genome_models.interfaces import EncoderOutput, Modality, MultimodalEncoder
+from genome_models.interfaces import EncoderOutput, Modality, MultimodalEncoder, masked_mean_pool
+from genome_models.fusion import CrossModalFusion
 
 
 @dataclass(frozen=True)
@@ -35,14 +36,19 @@ class EncodedAlignmentBatch:
 
 
 class MultimodalAlignmentEncoder:
-    """Route collated alignment groups through their modality-specific encoders.
+    """Encode aligned modality pairs, optionally applying trainable cross-modal fusion.
 
-    This is an orchestration layer, not a trainable fusion or loss module.
-    It preserves source and target embeddings separately so the next phase can
-    construct contrastive objectives without mixing tokenizer vocabularies.
+    When fusion is enabled, each pair is jointly contextualized by CrossModalFusion.
+    The fused token stream is split back into modality-specific views so the
+    existing symmetric contrastive objective can train both encoders and fusion.
     """
 
-    def __init__(self, encoders: Mapping[Modality, MultimodalEncoder]) -> None:
+    def __init__(
+        self,
+        encoders: Mapping[Modality, MultimodalEncoder],
+        *,
+        fusion: CrossModalFusion | None = None,
+    ) -> None:
         if not isinstance(encoders, Mapping) or not encoders:
             raise ValueError("encoders must be a non-empty modality mapping.")
         normalized: dict[str, MultimodalEncoder] = {}
@@ -60,7 +66,10 @@ class MultimodalAlignmentEncoder:
             if not callable(getattr(encoder, "encode", None)):
                 raise TypeError(f"Encoder for {modality!r} must expose encode().")
             normalized[modality] = encoder
+        if fusion is not None and not isinstance(fusion, CrossModalFusion):
+            raise TypeError("fusion must be a CrossModalFusion module or None.")
         self.encoders = normalized
+        self.fusion = fusion
 
     @staticmethod
     def _validate_side(
@@ -125,6 +134,26 @@ class MultimodalAlignmentEncoder:
                 raise ValueError("Target encoder returned an output for the wrong modality.")
             if source_output.token_embeddings.device != target_output.token_embeddings.device:
                 raise ValueError("Source and target encoder outputs must share a device.")
+
+            if self.fusion is not None:
+                fused = self.fusion({
+                    str(source_modality): source_output,
+                    str(target_modality): target_output,
+                })
+                fused_outputs: dict[str, EncoderOutput] = {}
+                for modality in (str(source_modality), str(target_modality)):
+                    modality_index = fused.modalities.index(modality)
+                    positions = fused.modality_ids.eq(modality_index)
+                    tokens = fused.token_embeddings[:, positions, :]
+                    mask = fused.attention_mask[:, positions]
+                    fused_outputs[modality] = EncoderOutput(
+                        modality=modality,
+                        token_embeddings=tokens,
+                        attention_mask=mask,
+                        pooled_embedding=masked_mean_pool(tokens, mask),
+                    )
+                source_output = fused_outputs[str(source_modality)]
+                target_output = fused_outputs[str(target_modality)]
 
             encoded_groups[str(key)] = EncodedAlignmentPair(
                 source=source_output,

@@ -171,6 +171,29 @@ class AlignmentPairDatasetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No alignment examples"):
             self.make_dataset("test")
 
+    def test_rejects_invalid_dna_symbols(self):
+        row = json.loads(self.dna_path.read_text(encoding="utf-8"))
+        row["sequence"] = "ACGT-ACGT"
+        row["sequence_metadata"]["length"] = len(row["sequence"])
+        self.dna_path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        dataset = self.make_dataset()
+        try:
+            with self.assertRaisesRegex(ValueError, "invalid dna symbols"):
+                dataset[0]
+        finally:
+            dataset.close()
+
+    def test_rejects_protein_stop_symbol(self):
+        row = json.loads(self.protein_path.read_text(encoding="utf-8"))
+        row["sequence"] = "ACD*FG"
+        self.protein_path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+        dataset = self.make_dataset()
+        try:
+            with self.assertRaisesRegex(ValueError, "invalid protein symbols"):
+                dataset[0]
+        finally:
+            dataset.close()
+
     def test_rejects_empty_tokenizer_output(self):
         dataset = self.make_dataset()
         dataset.tokenizers["dna"] = lambda value: []

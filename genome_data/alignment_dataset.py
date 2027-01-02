@@ -13,6 +13,13 @@ from torch.utils.data import DataLoader, Dataset, Sampler
 from .schema import BioTextRecord, Modality, SequenceRecord
 
 
+_SEQUENCE_ALPHABETS = {
+    "dna": frozenset("ACGTN"),
+    "rna": frozenset("ACGUN"),
+    "protein": frozenset("ACDEFGHIKLMNPQRSTVWYBZJXUO"),
+}
+
+
 def _normalize_mapping(mapping: Mapping[Modality | str, Any], name: str) -> dict[str, Any]:
     if not isinstance(mapping, Mapping) or not mapping:
         raise ValueError(f"{name} must be a non-empty modality mapping.")
@@ -236,6 +243,14 @@ class AlignmentPairDataset(Dataset):
                     f"Record '{record_id}' modality does not match alignment metadata."
                 )
             content = record.sequence
+            allowed = _SEQUENCE_ALPHABETS[modality]
+            invalid_symbols = sorted(set(content.upper()) - allowed)
+            if invalid_symbols:
+                preview = "".join(invalid_symbols)
+                raise ValueError(
+                    f"Record '{record_id}' contains invalid {modality} symbols: {preview!r}. "
+                    f"Allowed alphabet: {''.join(sorted(allowed))}."
+                )
         ids = _token_ids(self.tokenizers[modality], content, modality)
         ids = ids[: self.max_lengths[modality]]
         if not ids:

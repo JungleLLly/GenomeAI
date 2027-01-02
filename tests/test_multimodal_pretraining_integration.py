@@ -71,13 +71,26 @@ def write_synthetic_corpus(root: Path) -> tuple[Path, dict[str, str]]:
                 example_id = f"{split}-{pair_index}-{item_index}"
                 source_id = f"{example_id}-{source_modality}"
                 target_id = f"{example_id}-{target_modality}"
+                fixture_sequences = {
+                    "dna": "ACGT" + ("A" * item_index) + "TGCA",
+                    "rna": "ACGU" + ("A" * item_index) + "UGCA",
+                    "protein": "ACDE" + ("F" * item_index) + "GHIK",
+                }
+                source_value = (
+                    f"synthetic {source_modality} fixture {item_index}"
+                    if source_modality == "text"
+                    else fixture_sequences[source_modality]
+                )
+                target_value = (
+                    f"synthetic {target_modality} fixture {item_index}"
+                    if target_modality == "text"
+                    else fixture_sequences[target_modality]
+                )
                 record_rows[source_modality].append(make_record(
-                    source_modality, source_id, split,
-                    f"{source_modality.upper()}ACGT{item_index}",
+                    source_modality, source_id, split, source_value,
                 ))
                 record_rows[target_modality].append(make_record(
-                    target_modality, target_id, split,
-                    f"{target_modality.upper()}TGCA{item_index}",
+                    target_modality, target_id, split, target_value,
                 ))
                 alignment_rows.append({
                     "example_id": example_id,
@@ -132,6 +145,10 @@ def make_config(alignment_path, record_paths, output_dir, *, epochs=1):
         num_workers=0,
         pin_memory=False,
         projection_dim=4,
+        fusion_dim=8,
+        fusion_num_layers=1,
+        fusion_num_heads=2,
+        fusion_dropout=0.0,
         learning_rate=1e-3,
         scheduler="constant",
         precision="fp32",
@@ -142,6 +159,29 @@ def make_config(alignment_path, record_paths, output_dir, *, epochs=1):
 
 
 class MultimodalPretrainingIntegrationTests(unittest.TestCase):
+    def test_closes_lazy_record_handles_when_training_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            alignment_path, record_paths = write_synthetic_corpus(root)
+            dna_path = Path(record_paths["dna"])
+            rows = [json.loads(line) for line in dna_path.read_text(encoding="utf-8").splitlines()]
+            rows[0]["sequence"] = "ACGT-ACGT"
+            rows[0]["sequence_metadata"]["length"] = len(rows[0]["sequence"])
+            dna_path.write_text(
+                "".join(json.dumps(row) + "\n" for row in rows),
+                encoding="utf-8",
+            )
+            tokenizers = {modality: TinyTokenizer() for modality in _MODALITIES}
+            encoders, _ = make_encoders()
+            with self.assertRaisesRegex(ValueError, "invalid dna symbols"):
+                run_multimodal_pretraining(
+                    make_config(alignment_path, record_paths, root / "failed_run"),
+                    encoders=encoders,
+                    tokenizers=tokenizers,
+                )
+            # On Windows this unlink fails if the failed run leaked its lazy file handle.
+            dna_path.unlink()
+
     def test_four_modality_train_validation_checkpoint_and_resume(self):
         torch.manual_seed(123)
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,6 +226,7 @@ class MultimodalPretrainingIntegrationTests(unittest.TestCase):
                 self.assertTrue(checkpoint.is_file())
                 saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
                 self.assertEqual(set(saved["encoder_states"]), set(_MODALITIES))
+                self.assertIsNotNone(saved["fusion_state"])
                 self.assertEqual(saved["next_epoch"], 1)
 
                 resumed_encoders, _ = make_encoders()
